@@ -87,15 +87,38 @@ export const translations = {
 
 export type Locale = keyof typeof translations;
 
+/**
+ * Whether a string is one of the three locales we ship.
+ *
+ * `name in translations` was the old test, and it is true for `constructor`,
+ * `toString`, `valueOf` and every other key an object inherits — so a stored
+ * locale of `constructor` passed the check, and getTranslation() then returned
+ * the Object constructor instead of a dictionary. The first `t.common.loading`
+ * after that throws and the page shows nothing at all. Reaching it needs a
+ * tampered localStorage, so this is a self-inflicted blank page rather than an
+ * attack — but a blank page with no error anyone can read is the worst kind of
+ * bug to be told about over the phone.
+ */
+export function isLocale(name: unknown): name is Locale {
+  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(translations, name);
+}
+
 export function getTranslation(locale: Locale) {
-  return translations[locale] || translations.ru;
+  return isLocale(locale) ? translations[locale] : translations.ru;
 }
 
 export function detectLocale(): Locale {
   if (typeof window === 'undefined') return 'ru';
-  const saved = localStorage.getItem('locale');
-  if (saved && saved in translations) return saved as Locale;
-  const browserLang = navigator.language.slice(0, 2);
-  if (browserLang in translations) return browserLang as Locale;
+  // localStorage throws in a browser with site data blocked, and a page that
+  // cannot pick a language must still render in Russian rather than not at all.
+  let saved: string | null = null;
+  try {
+    saved = localStorage.getItem('locale');
+  } catch {
+    saved = null;
+  }
+  if (isLocale(saved)) return saved;
+  const browserLang = navigator.language?.slice(0, 2);
+  if (isLocale(browserLang)) return browserLang;
   return 'ru';
 }

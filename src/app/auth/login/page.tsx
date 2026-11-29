@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/lib/store';
 import { detectLocale, getTranslation, Locale } from '@/lib/i18n';
+import { safeRedirectTarget } from '@/lib/redirect';
 
 const L_STR: Record<Locale, { forgotPassword: string }> = {
   ru: { forgotPassword: 'Забыли пароль?' },
@@ -27,13 +28,14 @@ export default function LoginPage() {
   // Where to go after signing in. Pages that require an account send people
   // here with ?redirect=<path> so they land back where they were headed.
   // Read from window rather than useSearchParams: that hook would force this
-  // page into a Suspense boundary. Only same-site paths are accepted — an
-  // absolute URL here would turn the login page into an open redirect.
+  // page into a Suspense boundary. The decision itself lives in lib/redirect,
+  // where it is tested — it is an open-redirect check on a value that comes
+  // out of the address bar, and the string-shape version it replaces let
+  // `/\evil.com` through.
   const afterLogin = (): string => {
     if (typeof window === 'undefined') return '/dashboard';
     const target = new URLSearchParams(window.location.search).get('redirect');
-    if (!target || !target.startsWith('/') || target.startsWith('//')) return '/dashboard';
-    return target;
+    return safeRedirectTarget(target, window.location.origin);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

@@ -305,8 +305,10 @@ this as a promise:
   a model.
 - **No scheduler.** Delayed work is BullMQ only; queue entries carry a
   30-day TTL that nothing currently enforces.
-- **The web client has no tests.** The API does — see below — but nothing
-  covers the pages, and the pages are where most of this year's bugs were.
+- **The web client's tests cover `src/lib` only.** The modules that make a
+  decision — the socket URL, the locale, the post-login redirect, the API
+  client's token renewal — are covered; no test renders a page yet, and the
+  pages are where most of this year's bugs were.
 - **No OpenAPI/Swagger UI**, despite the dependency being present.
 - **Push notifications** exist in the channel enum only. Delivery is in-app
   and e-mail.
@@ -443,3 +445,27 @@ npm run dev
 Both variables are compiled into the client bundle and are public by
 design — no secrets belong there. A running API is required; see the
 [`30sec`](https://github.com/Backmann/30sec) repository.
+
+### Tests
+
+```bash
+npm test          # vitest, once
+npm run test:watch
+```
+
+They cover `src/lib`: the socket URL, the locale, the post-login redirect and
+the API client's token renewal. Nothing here renders a component or reaches the
+network, so the whole run takes about two seconds.
+
+The choice of what to cover is deliberate. `next build` already type-checks
+and lints every page, and `scripts/smoke.mjs` already checks that the public
+pages render on the server and that the files they reference are in the image.
+Neither can catch a page that renders perfectly and behaves wrongly — a socket
+URL that can never connect, a locale that resolves to the `Object`
+constructor, a post-login redirect that accepts `/\evil.com`. Those are what
+these tests are for, and all three were real.
+
+They run inside the image build (`Dockerfile`, before `next build`), which is
+where the deploy is stopped: the production image is built on the server, so
+that is the one place a test runs on every deploy rather than only when
+someone remembers.
