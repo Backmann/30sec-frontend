@@ -9,6 +9,15 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm install
 COPY . .
+
+# Tests run here, as part of the build, the same way the API's do. The
+# production image is built on the server at deploy time, so this is the one
+# place they will actually be run every time — and a broken rule stops the
+# image from being produced rather than reaching anybody.
+# They need no browser, no network and no API: everything under src/lib that
+# makes a decision rather than draws something.
+RUN npx vitest run
+
 ENV NEXT_PUBLIC_API_URL=https://30sec.org/api
 RUN npm run build
 
