@@ -1,3 +1,5 @@
+import { loginUrlForCurrentPage } from './redirect';
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://30sec.org/api';
 
 class ApiClient {
@@ -70,7 +72,11 @@ class ApiClient {
       } else {
         this.clearTokens();
         if (typeof window !== 'undefined') {
-          window.location.href = '/auth/login';
+          // Come back to this page afterwards. It used to send everyone to a
+          // bare /auth/login, so a session expiring while someone was voting,
+          // or halfway through their profile, dropped them on the dashboard
+          // with no sign of where they had been.
+          window.location.href = loginUrlForCurrentPage(window.location);
         }
         throw new ApiError(401, 'Session expired');
       }
