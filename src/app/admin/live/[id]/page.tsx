@@ -3,15 +3,14 @@ import { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/store';
-import io, { Socket } from 'socket.io-client';
 
-import { getWsUrl } from '@/lib/ws';
 import {
   HostAnswerGroup,
   firstPendingGroup,
   hostAnswerGroups,
   remainingDecisions,
 } from '@/lib/answer-groups';
+import { useLiveView } from '@/hooks/useLiveView';
 
 export default function AdminLivePage() {
   const params = useParams();
@@ -24,7 +23,6 @@ export default function AdminLivePage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [selectedLang, setSelectedLang] = useState<string>('ru');
   const [soundOn, setSoundOn] = useState<boolean>(() => typeof window !== 'undefined' && localStorage.getItem('liveSoundOn') !== 'false');
-  const socketRef = useRef<Socket | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const lastAnswersCountRef = useRef(0);
   const lastTimerRef = useRef(0);
@@ -104,24 +102,10 @@ export default function AdminLivePage() {
     fetchState();
   }, [user, tournamentId]);
 
-  // WebSocket for real-time updates
-  useEffect(() => {
-    if (!user) return;
-    const token = localStorage.getItem('accessToken');
-    const socket = io(getWsUrl(), { path: '/socket.io', auth: { token }, transports: ['websocket'] });
-    socketRef.current = socket;
-
-    socket.emit('join_tournament', { tournamentId });
-
-    // Re-fetch on any meaningful event
-    const events = ['phase_changed', 'timer_tick', 'answer_submitted', 'judgement_made', 'score_updated', 'question_started', 'match_finished'];
-    events.forEach(ev => socket.on(ev, () => fetchState()));
-
-    return () => {
-      socket.emit('leave_tournament', { tournamentId });
-      socket.disconnect();
-    };
-  }, [user, tournamentId]);
+  // The second socket this screen used to open is gone: useLiveView holds
+  // one, joins both rooms (this one never joined the admin room at all, which
+  // is why the admin-only events it listened for never arrived), and the view
+  // it receives is what triggers the fetch above.
 
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [shareToast, setShareToast] = useState<string | null>(null);
@@ -172,12 +156,27 @@ export default function AdminLivePage() {
     }
   };
 
-  // Auto-refresh timer every second while phase is active
+  /**
+   * The match, as the server describes it, pushed when it changes.
+   *
+   * This screen used to ask the server for everything once a second, every
+   * second, while a question was running — and that query pulls all 23
+   * questions with their images, every participant and every answer. Now the
+   * server says when something happened and this asks once; a question costs
+   * about ten of those instead of fifty polls. The hook falls back to asking
+   * on its own if the push goes quiet, so a host is never left in front of a
+   * screen that stopped updating without saying so.
+   */
+  const { view: liveView, seconds: liveSeconds, connected: liveConnected, source: liveSource } =
+    useLiveView(tournamentId, { asHost: true });
+
+  // The detail this screen draws still comes from live-state; the view is
+  // what says when to ask for it. The two will become one in the redesign —
+  // doing both at once would be two chances to be wrong instead of one.
   useEffect(() => {
-    if (!state || state.phase === 'idle') return;
-    const interval = setInterval(() => fetchState(), 1000);
-    return () => clearInterval(interval);
-  }, [state?.phase]);
+    if (!liveView) return;
+    fetchState();
+  }, [liveView?.revision]);
 
   // ═══ Tick every second for live UI counters (e.g. "until tournament starts").
   // Independent from fetchState — this only forces a re-render so Date.now() based
@@ -371,7 +370,13 @@ export default function AdminLivePage() {
     return <div className="min-h-screen flex items-center justify-center text-white/40">Загрузка трансляции…</div>;
   }
 
-  const { tournament, progress, phase, timerSeconds, currentQuestion, participants, currentAnswers, spectatorCount } = state;
+  const { tournament, progress, currentQuestion, participants, currentAnswers, spectatorCount } = state;
+  // Phase and the countdown come from the view: the phase is decided once, on
+  // the server, and the seconds are counted here from the absolute deadline
+  // it carries. Those two were among five separate answers to the same
+  // question, which is how screens in one match came to disagree.
+  const phase = liveView?.phase ?? state.phase;
+  const timerSeconds = liveView ? liveSeconds : state.timerSeconds;
   const loc = currentQuestion?.localizations.find((l: any) => l.language === selectedLang) || currentQuestion?.localizations[0];
   const allJudged = currentAnswers.length > 0 && currentAnswers.every((a: any) => a.judged);
   const hasUnjudged = currentAnswers.some((a: any) => !a.judged);
@@ -417,6 +422,12 @@ export default function AdminLivePage() {
               {!isPreStart && <span>Вопрос {progress.currentQuestionNumber} / {progress.totalQuestions}</span>}
               <span>· {participants.length} игроков</span>
               {spectatorCount > 0 && <span>· 👁 {spectatorCount}</span>}
+              {liveView?.onlineCount ? <span>· {liveView.onlineCount} на связи</span> : null}
+              {/* Worth a word on the host's screen and nowhere else: if the
+                  push is not arriving, the screen is being kept current by
+                  asking, which is slower and worth knowing about mid-match. */}
+              {!liveConnected && <span className="text-amber-400">· связь потеряна, опрашиваю</span>}
+              {liveConnected && liveSource === 'poll' && <span className="text-white/30">· опрос</span>}
             </div>
           </div>
         </div>
