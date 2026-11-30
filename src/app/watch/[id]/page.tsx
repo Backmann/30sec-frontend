@@ -22,6 +22,7 @@ const W_STR: Record<Locale, {
   questions: string;
   status: string;
   tournamentFinished: string;
+  spectating: string;
 }> = {
   ru: {
     yourAnswerForYou: 'Ваш ответ (для себя)',
@@ -35,6 +36,7 @@ const W_STR: Record<Locale, {
     info: 'Информация',
     type: 'Тип',
     players: 'Игроки',
+    spectating: 'Смотрю',
     questions: 'Вопросы',
     status: 'Статус',
     tournamentFinished: 'Турнир завершён',
@@ -51,6 +53,7 @@ const W_STR: Record<Locale, {
     info: 'Info',
     type: 'Type',
     players: 'Players',
+    spectating: 'Watching',
     questions: 'Questions',
     status: 'Status',
     tournamentFinished: 'Tournament finished',
@@ -67,6 +70,7 @@ const W_STR: Record<Locale, {
     info: 'Info',
     type: 'Typ',
     players: 'Spieler',
+    spectating: 'Zuschauer',
     questions: 'Fragen',
     status: 'Status',
     tournamentFinished: 'Turnier beendet',
@@ -262,7 +266,7 @@ export default function WatchPage() {
           <div className="flex items-center gap-2">
             <span className="text-white font-semibold text-sm">{liveState?.title || 'Tournament'}</span>
             <span className="text-white/20">·</span>
-            <span className="text-white/30 text-xs">👁 Spectator</span>
+            <span className="text-white/30 text-xs">👁 {wt.spectating}</span>
           </div>
           <div className="flex items-center gap-2">
             <div className={`w-2 h-2 rounded-full ${ws.connected ? 'bg-green-400' : 'bg-red-400 animate-pulse'}`} />
@@ -280,8 +284,8 @@ export default function WatchPage() {
             {/* Tournament info bar */}
             <div className="flex items-center justify-between text-sm">
               <div className="flex items-center gap-4 text-white/30">
-                <span>👥 {liveState?.playersCount || 0} players</span>
-                <span>📝 {liveState?.questionsProgress?.used || 0}/{liveState?.questionsProgress?.total || 0} questions</span>
+                <span>👥 {liveState?.playersCount || 0} {wt.players.toLowerCase()}</span>
+                <span>📝 {liveState?.questionsProgress?.used || 0}/{liveState?.questionsProgress?.total || 0} {wt.questions.toLowerCase()}</span>
               </div>
               {liveState?.status === 'LIVE' && (
                 <div className="flex items-center gap-1.5">

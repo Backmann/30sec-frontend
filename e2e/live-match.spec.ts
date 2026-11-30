@@ -150,6 +150,16 @@ test.describe('a match in real browsers', () => {
     await expect(playerTwo.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
     await expect(spectator.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
     await expect(overlay.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
+
+    // The audience's screen in the audience's language. Three labels on it
+    // were English on an otherwise Russian page — "Spectator", "players",
+    // "questions" — while the translations for them already existed in the
+    // same file and went unused. Caught by reading this test's own dump of
+    // the screen.
+    const spectatorText = await spectator.locator('body').innerText();
+    expect(spectatorText).not.toContain('Spectator');
+    expect(spectatorText).not.toMatch(/\d+ players/);
+    expect(spectatorText).not.toMatch(/\d+ questions/);
   });
 
   test('never tells a player their answer was taken when it was not', async () => {
@@ -228,6 +238,28 @@ test.describe('a match in real browsers', () => {
     await expect(host.getByText(WRONG)).toBeVisible();
   });
 
+  test('a player who reloads mid-question comes back into the match', async () => {
+    // The path a player takes when their phone sleeps, their connection drops
+    // or they arrive late — and the one that was broken until today: the page
+    // loaded the tournament once, before the account was known, so it offered
+    // "Участвовать" to somebody already playing and never showed the question.
+    //
+    // Done after the reveal on purpose: the question is still the live one, so
+    // what comes back has to be the real state of it rather than a blank slate.
+    await playerTwo.reload();
+
+    await expect(playerTwo.getByText('Вопрос номер 1')).toBeVisible({ timeout: 20_000 });
+    await dump(playerTwo, 'игрок 2 после перезагрузки');
+
+    // Their own answer is theirs again, they are told it was taken, and they
+    // are not invited to join a match they are already in.
+    await expect(playerTwo.getByText('Твой ответ принят', { exact: false })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(playerTwo.getByText(WRONG, { exact: false })).toBeVisible();
+    await expect(playerTwo.getByRole('button', { name: 'Участвовать' })).toHaveCount(0);
+  });
+
   test('a player finally sees the reveal — the thing that never appeared', async () => {
     // The host rules on what is left, which settles everybody and releases
     // the synchronised reveal.
@@ -258,25 +290,6 @@ test.describe('a match in real browsers', () => {
     await expect(spectator.getByText(CORRECT, { exact: false }).first()).toBeVisible({
       timeout: 20_000,
     });
-  });
-
-  test('a player who reloads mid-question comes back into the match', async () => {
-    // The path a player takes when their phone sleeps, their connection drops
-    // or they arrive late — and the one that was broken until today: the page
-    // loaded the tournament once, before the account was known, so it offered
-    // "Участвовать" to somebody already playing and never showed the question.
-    //
-    // Done after the reveal on purpose: the question is still the live one, so
-    // what comes back has to be the real state of it rather than a blank slate.
-    await playerTwo.reload();
-
-    await expect(playerTwo.getByText('Вопрос номер 1')).toBeVisible({ timeout: 20_000 });
-    await dump(playerTwo, 'игрок 2 после перезагрузки');
-
-    // Their own answer is theirs again, and they are not invited to join a
-    // match they are already in.
-    await expect(playerTwo.getByText(WRONG, { exact: false })).toBeVisible();
-    await expect(playerTwo.getByRole('button', { name: 'Участвовать' })).toHaveCount(0);
   });
 
   test('the host\'s screen agrees that the question is settled', async () => {
