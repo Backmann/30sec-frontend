@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { detectLocale, Locale } from '@/lib/i18n';
+import { isJudgeOnly } from '@/lib/match-roles';
 
 /**
  * Smart CTA for a tournament card.
@@ -229,6 +230,18 @@ export default function TournamentCardCTA({ tr, user, onApply, compact = false }
     return (
       <button onClick={goAdmin} className="btn-secondary w-full text-center text-sm">
         {t.manageTournament}
+      </button>
+    );
+  }
+
+  // ───── Judge shortcut ─────
+  // A judge has one job and one moment for it. There is no admin area to
+  // reach the match through, so the card is the door — and only while the
+  // match is running; before and after, a judge is an ordinary visitor.
+  if (isJudgeOnly(user?.role) && tr.status === 'LIVE') {
+    return (
+      <button onClick={goAdmin} className="btn-primary w-full text-center text-sm">
+        {t.judgeTournament}
       </button>
     );
   }

@@ -63,6 +63,10 @@ async function makeUser(nickname, role) {
 
 async function main() {
   const admin = await makeUser('ведущий', 'ADMIN');
+  // The second pair of hands. The API has allowed this role to rule on
+  // answers all along; until 30.11.2026 the screen where ruling happens
+  // turned it away, so nobody could ever be one.
+  const judge = await makeUser('судья', 'JUDGE');
   // Three: two play the question through, and the third is there for the
   // case where their answer does not reach the server at all.
   const players = [
@@ -114,13 +118,16 @@ async function main() {
   const out = {
     tournamentId: tournament.id,
     admin: { id: admin.id, nickname: admin.nickname, token: admin.token },
+    judge: { id: judge.id, nickname: judge.nickname, token: judge.token },
     players: players.map((p) => ({ id: p.id, nickname: p.nickname, token: p.token })),
     questionIds,
     answers: questionIds.map((_, i) => answerFor(i + 1)),
   };
 
   writeFileSync(OUT, JSON.stringify(out, null, 2));
-  console.log(`Матч засеян: ${tournament.id}, игроков ${players.length}, вопросов ${POOL}`);
+  console.log(
+    `Матч засеян: ${tournament.id}, игроков ${players.length}, вопросов ${POOL}, ведущий и судья заведены`,
+  );
 }
 
 main()
