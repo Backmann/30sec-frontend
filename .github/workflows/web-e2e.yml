@@ -66,12 +66,16 @@ jobs:
       - name: Push the schema and seed one match
         run: |
           mkdir -p match
+          # Mounted inside /app, not beside it: the seeder imports the API's
+          # own Prisma client, and Node resolves that by walking up from the
+          # script's own directory. From /seed it would look in /node_modules
+          # and find nothing.
           docker run --rm --network host \
-            -v "$PWD/e2e:/seed:ro" -v "$PWD/match:/out" \
+            -v "$PWD/e2e:/app/e2e-seed:ro" -v "$PWD/match:/out" \
             -e DATABASE_URL="$DB_URL" \
             -e JWT_ACCESS_SECRET="$JWT_ACCESS_SECRET" \
             -e CHECKPOINT_DISABLE=1 \
-            e2e-api sh -c "npx prisma db push --skip-generate --accept-data-loss >/dev/null && node /seed/seed.mjs /out/match.json"
+            e2e-api sh -c "npx prisma db push --skip-generate --accept-data-loss >/dev/null && node /app/e2e-seed/seed.mjs /out/match.json"
           test -s match/match.json
 
       - name: Start the API
