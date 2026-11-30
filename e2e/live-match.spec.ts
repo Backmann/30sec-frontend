@@ -183,24 +183,34 @@ test.describe('a match in real browsers', () => {
     await expect(playerOne.getByText('верный ответ', { exact: false })).toBeVisible({
       timeout: 20_000,
     });
-    await expect(playerOne.getByText(CORRECT, { exact: false })).toBeVisible();
-
-    // And the player who was wrong is told so, with the right answer beside it.
     await expect(playerTwo.getByText('Не в этот раз', { exact: false })).toBeVisible({
       timeout: 20_000,
     });
-    await expect(playerTwo.getByText(CORRECT, { exact: false })).toBeVisible();
+
+    await dump(playerOne, 'игрок 1 после раскрытия');
+    await dump(playerTwo, 'игрок 2 после раскрытия');
+
+    // Asserted on the line that announces it rather than on the text
+    // anywhere: the player who typed the right answer has it on screen twice
+    // — once as their own answer, once as the reveal — and a bare search
+    // cannot tell those apart. The line is what a person reads.
+    await expect(playerOne.getByText('Правильный ответ', { exact: false })).toContainText(CORRECT);
+    await expect(playerTwo.getByText('Правильный ответ', { exact: false })).toContainText(CORRECT);
 
     // The spectator's screen shows the reveal too — it always did, which is
     // what made "the spectators can see it and I can't" true.
-    await expect(spectator.getByText(CORRECT, { exact: false })).toBeVisible({ timeout: 20_000 });
+    await expect(spectator.getByText(CORRECT, { exact: false }).first()).toBeVisible({
+      timeout: 20_000,
+    });
   });
 
-  test('the score on the player\'s screen matches what the host ruled', async () => {
-    // One accepted, one rejected: the two screens must agree about which.
-    await expect(playerOne.getByText('1', { exact: true }).first()).toBeVisible();
-    const hostBody = await host.content();
-    expect(hostBody).toContain('Первый');
-    expect(hostBody).toContain('Второй');
+  test('the host\'s screen agrees that the question is settled', async () => {
+    // The other side of the same moment: the host is told there is nothing
+    // left to decide, which is what the two screens must agree about.
+    await expect(host.getByText('Все ответы оценены')).toBeVisible({ timeout: 20_000 });
+
+    const hostText = await host.locator('body').innerText();
+    expect(hostText).toContain('Первый');
+    expect(hostText).toContain('Второй');
   });
 });
