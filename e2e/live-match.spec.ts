@@ -105,7 +105,10 @@ test.describe('a match in real browsers', () => {
   /** The stream overlay: what the room sees on the wall. */
   let overlay: Page;
 
-  test.beforeAll(async ({ browser }) => {
+  let browser: Browser;
+
+  test.beforeAll(async ({ browser: b }) => {
+    browser = b;
     // Started through the API: this is the setup, not the thing being tested,
     // and the start button has a confirm dialog of its own.
     await callApi(`/tournaments/${MATCH.tournamentId}/start`, MATCH.admin.token);
@@ -147,6 +150,42 @@ test.describe('a match in real browsers', () => {
     await expect(playerTwo.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
     await expect(spectator.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
     await expect(overlay.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('never tells a player their answer was taken when it was not', async () => {
+    // The worst shape a failure can take here, and it was the normal one: the
+    // screen marked the answer as sent before the request and swallowed any
+    // failure into the console. A dropped connection, a sleeping phone, a
+    // rate limit — the player read "✓ Твой ответ принят" and was then ruled
+    // against for saying nothing.
+    //
+    // Driven with the request actually failing, because that is the only way
+    // to know what the screen says when it does.
+    const third = await asUser(browser, MATCH.players[2].token, `/game/${MATCH.tournamentId}`);
+    try {
+      await third.route('**/answers/submit', (route) => route.abort('failed'));
+      await expect(third.getByPlaceholder('Ваш ответ')).toBeVisible({ timeout: 20_000 });
+      await third.getByPlaceholder('Ваш ответ').fill(WRONG);
+      await third.getByRole('button', { name: 'Ответить' }).click();
+
+      await expect(third.getByRole('alert')).toContainText('не отправлен', { timeout: 15_000 });
+      await dump(third, 'игрок, чей ответ не дошёл');
+
+      // And the answer is still theirs to send: the box holds it and the
+      // button works again.
+      await expect(third.getByPlaceholder('Ваш ответ')).toHaveValue(WRONG);
+      await expect(third.getByText('Твой ответ принят', { exact: false })).toHaveCount(0);
+
+      // And sending it again works, which is the half of the promise that
+      // matters: the question is not lost, only delayed.
+      await third.unroute('**/answers/submit');
+      await third.getByRole('button', { name: 'Ответить' }).click();
+      await expect(third.getByText('Твой ответ принят', { exact: false })).toBeVisible({
+        timeout: 15_000,
+      });
+    } finally {
+      await third.context().close();
+    }
   });
 
   test('no screen shows the answer while the question is open', async () => {

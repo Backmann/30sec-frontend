@@ -37,6 +37,7 @@ const G_STR: Record<Locale, {
   tournamentFinished: string;
   hostFinished: string;
   viewResults: string;
+  submitFailed: string;
 }> = {
   ru: {
     alreadyStarted: 'Уже началось!',
@@ -67,6 +68,7 @@ const G_STR: Record<Locale, {
     tournamentFinished: 'Турнир завершён',
     hostFinished: 'Ведущий завершил турнир. Спасибо за игру!',
     viewResults: 'Посмотреть результаты',
+    submitFailed: 'Ответ не отправлен — попробуйте ещё раз',
   },
   en: {
     alreadyStarted: 'Already started!',
@@ -97,6 +99,7 @@ const G_STR: Record<Locale, {
     tournamentFinished: 'Tournament finished',
     hostFinished: 'The host has ended the tournament. Thanks for playing!',
     viewResults: 'View results',
+    submitFailed: 'The answer did not get through — try again',
   },
   de: {
     alreadyStarted: 'Bereits gestartet!',
@@ -127,6 +130,7 @@ const G_STR: Record<Locale, {
     tournamentFinished: 'Turnier beendet',
     hostFinished: 'Der Host hat das Turnier beendet. Danke fürs Mitspielen!',
     viewResults: 'Ergebnisse ansehen',
+    submitFailed: 'Antwort nicht angekommen — bitte nochmal',
   },
 };
 
@@ -167,6 +171,8 @@ export default function GamePage() {
   const [participant, setParticipant] = useState<any>(null);
   const [answer, setAnswer] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [myJudgement, setMyJudgement] = useState<any>(null);
   const [answerImagesForReveal, setAnswerImagesForReveal] = useState<any[]>([]);
   const [showTimer, setShowTimer] = useState(false);
@@ -361,15 +367,40 @@ export default function GamePage() {
     try { await api.joinTournament(tournamentId); loadTournament(); } catch {}
   };
 
+  /**
+   * Send the answer — and never claim it was taken unless it was.
+   *
+   * This marked the answer as submitted before the request and swallowed any
+   * failure into the console. So on a dropped connection, a sleeping phone, a
+   * rate limit or a server error, the screen said "✓ Твой ответ принят" while
+   * nothing had been recorded — and when the clock ran out the player was
+   * ruled against for saying nothing. The worst shape a failure can take in
+   * this application: silent, invisible, and it costs the player the
+   * question.
+   *
+   * The optimistic step stays, because waiting for the round trip with 30
+   * seconds on the clock would feel broken. What is added is putting it back:
+   * the answer is editable again, the button works again, and the player is
+   * told to send it once more.
+   */
   const handleSubmit = async () => {
-    if (submitted) return;
+    if (submitted || sending) return;
     const text = answer.trim();
     if (!text) return;
+    const qid = ws.question?.questionId;
+    if (!qid) return;
+
+    setSubmitError(null);
     setSubmitted(true);
+    setSending(true);
     try {
-      const qid = ws.question?.questionId;
-      if (qid) await api.submitAnswer(tournamentId, qid, text);
-    } catch (e) { console.error('Submit error:', e); }
+      await api.submitAnswer(tournamentId, qid, text);
+    } catch (e: any) {
+      setSubmitted(false);
+      setSubmitError(e?.message || gs.submitFailed);
+    } finally {
+      setSending(false);
+    }
   };
 
   const getQuestionText = () => {
@@ -534,7 +565,10 @@ export default function GamePage() {
             {!submitted ? (
               <div>
                 <input type="text" value={answer} onChange={e => setAnswer(e.target.value.slice(0, 50))} onKeyDown={e => e.key === 'Enter' && handleSubmit()} className="input-field text-lg text-center font-semibold py-4" placeholder={t.game.answer} maxLength={50} autoFocus />
-                <button onClick={handleSubmit} disabled={!answer.trim()} className="btn-primary w-full mt-3 text-center text-lg py-4">{t.game.submit}</button>
+                <button onClick={handleSubmit} disabled={!answer.trim() || sending} className="btn-primary w-full mt-3 text-center text-lg py-4">{sending ? '…' : t.game.submit}</button>
+                {submitError && (
+                  <div className="mt-2 text-center text-sm text-red-400" role="alert">{submitError}</div>
+                )}
               </div>
             ) : (
               <div className="text-center py-6">
