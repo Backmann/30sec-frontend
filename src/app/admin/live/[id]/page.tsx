@@ -6,6 +6,12 @@ import { useAuth } from '@/lib/store';
 import io, { Socket } from 'socket.io-client';
 
 import { getWsUrl } from '@/lib/ws';
+import {
+  HostAnswerGroup,
+  firstPendingGroup,
+  hostAnswerGroups,
+  remainingDecisions,
+} from '@/lib/answer-groups';
 
 export default function AdminLivePage() {
   const params = useParams();
@@ -196,17 +202,13 @@ export default function AdminLivePage() {
         const canLaunch = state.progress.remainingQuestions > 0 && (state.phase === 'idle' || (state.phase === 'judging' && state.currentAnswers.length > 0 && state.currentAnswers.every((a: any) => a.judged)));
         if (canLaunch && state.tournament.status === 'LIVE') doLaunchQuestion();
       }
-      // 1 — accept first unjudged
-      if (e.key === '1' && state.phase === 'judging') {
+      // 1 — accept the first group still waiting, 2 — reject it. Same two
+      // keys as before, now settling everybody who gave that answer rather
+      // than one player at a time.
+      if ((e.key === '1' || e.key === '2') && state.phase === 'judging') {
         e.preventDefault();
-        const unjudged = state.currentAnswers.find((a: any) => !a.judged);
-        if (unjudged) doJudge(unjudged.id, 'ACCEPTED');
-      }
-      // 2 — reject first unjudged
-      if (e.key === '2' && state.phase === 'judging') {
-        e.preventDefault();
-        const unjudged = state.currentAnswers.find((a: any) => !a.judged);
-        if (unjudged) doJudge(unjudged.id, 'REJECTED');
+        const next = firstPendingGroup(hostAnswerGroups(state));
+        if (next) doJudgeGroup(next, e.key === '1' ? 'ACCEPTED' : 'REJECTED');
       }
       // F — toggle fullscreen
       if (e.key === 'f' || e.key === 'F') {
@@ -231,6 +233,44 @@ export default function AdminLivePage() {
     setBusy('judge-' + answerId);
     try { await api.judgeAnswer(answerId, decision); await fetchState(); }
     catch (e: any) { alert(e.message || 'Ошибка'); }
+    finally { setBusy(null); }
+  };
+
+  /** One decision for everybody who gave the same answer. */
+  const doJudgeGroup = async (group: HostAnswerGroup, decision: 'ACCEPTED' | 'REJECTED') => {
+    if (group.pendingAnswerIds.length === 0) return;
+    setBusy('group-' + group.key);
+    try {
+      const result = await api.judgeGroup(group.pendingAnswerIds, decision);
+      // Partial failure is possible — the rulings are not one transaction —
+      // and the host must not be left believing a group was settled when
+      // part of it was not.
+      if (result?.failed?.length) {
+        alert(`Не удалось оценить ${result.failed.length} из ${group.pendingAnswerIds.length}. Остальные оценены.`);
+      }
+      await fetchState();
+    } catch (e: any) { alert(e.message || 'Ошибка'); }
+    finally { setBusy(null); }
+  };
+
+  /**
+   * Take back the rulings on a group.
+   *
+   * This used to call the judging route again with the opposite decision,
+   * which the API refuses for an answer that already has a ruling ("Ответ
+   * уже оценён") — so changing a decision from this screen never worked at
+   * all. Undo is its own route and always was; what was missing was the
+   * judgement id, which the live state now carries.
+   */
+  const doUndoGroup = async (group: HostAnswerGroup) => {
+    if (group.judgementIds.length === 0) return;
+    setBusy('group-' + group.key);
+    try {
+      for (const judgementId of group.judgementIds) {
+        await api.undoJudgement(judgementId);
+      }
+      await fetchState();
+    } catch (e: any) { alert(e.message || 'Ошибка отмены'); }
     finally { setBusy(null); }
   };
 
@@ -715,9 +755,16 @@ export default function AdminLivePage() {
             </div>
           )}
 
-          {/* ANSWERS */}
+          {/* ANSWERS — distinct answers, not players.
+              The host used to rule on one player at a time: eight people who
+              typed the same word were eight decisions, 184 in a match. This
+              is the same answers grouped, so one decision settles a group,
+              and the exact matches are already accepted when it opens. */}
           {currentAnswers.length > 0 && (() => {
             const activePlayers = participants.filter((p: any) => p.matchStatus === 'PLAYING' || p.matchStatus === 'APPROVED');
+            const groups = hostAnswerGroups(state, loc?.correctAnswer);
+            const left = remainingDecisions(groups);
+            const saved = state.judging?.saved ?? 0;
             const answered = currentAnswers.map((a: any) => a.nickname);
             const notAnswered = activePlayers.filter((p: any) => !answered.includes(p.nickname));
             return (
@@ -733,48 +780,65 @@ export default function AdminLivePage() {
                   {notAnswered.length === 0 && phase === 'answering' && (
                     <span className="text-xs text-green-400">✓ Все ответили</span>
                   )}
-                  {hasUnjudged && <span className="text-amber-400 text-xs">⚠️ Оцените</span>}
+                  {left > 0
+                    ? <span className="text-amber-400 text-xs">⚠️ Решений осталось: {left}{saved > 0 ? ` · сэкономлено ${saved}` : ''}</span>
+                    : <span className="text-xs text-white/40">Все ответы оценены</span>}
                 </div>
               </div>
               <div className="space-y-2">
-                {currentAnswers.map((a: any) => {
-                  const isMatch = loc?.correctAnswer && a.answerText?.toLowerCase().trim() === loc.correctAnswer.toLowerCase().trim();
-                  const borderClass = a.judged
-                    ? (a.decision === 'ACCEPTED' ? 'border-green-500/40 bg-green-500/5' : 'border-red-500/40 bg-red-500/5')
-                    : (isMatch ? 'border-green-500/20 bg-green-500/[0.02]' : 'border-white/[0.06]');
+                {groups.map((g) => {
+                  const pending = g.pendingAnswerIds.length > 0;
+                  const borderClass = pending
+                    ? (g.matchesReference ? 'border-green-500/20 bg-green-500/[0.02]' : 'border-white/[0.06]')
+                    : g.decision === 'ACCEPTED' ? 'border-green-500/40 bg-green-500/5'
+                    : g.decision === 'MIXED' ? 'border-amber-500/40 bg-amber-500/5'
+                    : 'border-red-500/40 bg-red-500/5';
+                  const groupBusy = busy === 'group-' + g.key;
                   return (
-                    <div key={a.id} className={`card flex items-center gap-3 animate-answer-in ${borderClass}`}>
-                      <div className="w-10 h-10 rounded-xl bg-brand-500/10 flex items-center justify-center text-brand-400 text-sm font-bold shrink-0">
-                        {a.nickname[0].toUpperCase()}
+                    <div key={g.key} className={`card flex items-center gap-3 animate-answer-in ${borderClass} ${g.isEmpty ? 'opacity-60' : ''}`}>
+                      {/* How many people gave this answer — the whole point of the list */}
+                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-sm font-bold ${g.count > 1 ? 'bg-brand-500/20 text-brand-300' : 'bg-brand-500/10 text-brand-400'}`}>
+                        {g.count > 1 ? `×${g.count}` : (g.authors[0]?.nickname?.[0]?.toUpperCase() ?? '?')}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 text-xs text-white/40">
-                          <span className="text-white font-semibold">{a.nickname}</span>
-                          {a.flagCode && <span>{a.flagCode.toUpperCase()}</span>}
-                          {isMatch && !a.judged && <span className="text-green-400">AI: совпадает</span>}
+                        <div className="flex items-center gap-2 text-xs text-white/40 flex-wrap">
+                          <span className="text-white/70 truncate max-w-full">
+                            {g.authors.map((a) => a.nickname || '—').join(', ')}
+                          </span>
+                          {g.matchesReference && <span className="text-green-400 shrink-0">совпал с эталоном</span>}
+                          {g.autoAccepted && <span className="text-sky-400 shrink-0">принято автоматически</span>}
+                          {g.decision === 'MIXED' && <span className="text-amber-400 shrink-0">решения разошлись</span>}
                         </div>
-                        <div className="text-white text-base mt-0.5 truncate">{a.answerText || <em className="text-white/30">пусто</em>}</div>
+                        <div className="text-white text-lg mt-0.5 truncate">
+                          {g.answerText || <em className="text-white/30">пусто</em>}
+                        </div>
+                        {g.variants.length > 1 && (
+                          <div className="text-[11px] text-white/25 truncate">также: {g.variants.slice(1).join(' · ')}</div>
+                        )}
                       </div>
-                      {a.judged ? (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <div className={`px-3 py-2 rounded-xl text-sm font-bold ${a.decision === 'ACCEPTED' ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
-                            {a.decision === 'ACCEPTED' ? '✓' : '✗'}
+                      <div className="flex items-center gap-2 shrink-0">
+                        {!pending && (
+                          <div className={`px-3 py-2 rounded-xl text-sm font-bold ${g.decision === 'ACCEPTED' ? 'bg-green-500/20 text-green-400' : g.decision === 'MIXED' ? 'bg-amber-500/20 text-amber-400' : 'bg-red-500/20 text-red-400'}`}>
+                            {g.decision === 'ACCEPTED' ? '✓' : g.decision === 'MIXED' ? '≠' : '✗'}
                           </div>
-                          <button
-                            onClick={() => doJudge(a.id, a.decision === 'ACCEPTED' ? 'REJECTED' : 'ACCEPTED')}
-                            disabled={busy === 'judge-' + a.id}
-                            className="px-2 py-2 text-xs rounded-xl bg-white/5 hover:bg-white/10 text-white/50 hover:text-white/80 transition"
-                            title="Изменить решение"
+                        )}
+                        {pending && (
+                          <>
+                            <button onClick={() => doJudgeGroup(g, 'ACCEPTED')} disabled={groupBusy}
+                              title={g.count > 1 ? `Засчитать всем (${g.pendingAnswerIds.length})` : 'Засчитать'}
+                              className="w-11 h-11 rounded-xl bg-green-500/10 hover:bg-green-500/20 text-green-400 text-xl font-bold disabled:opacity-40">✓</button>
+                            <button onClick={() => doJudgeGroup(g, 'REJECTED')} disabled={groupBusy}
+                              title={g.count > 1 ? `Отказать всем (${g.pendingAnswerIds.length})` : 'Отказать'}
+                              className="w-11 h-11 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xl font-bold disabled:opacity-40">✗</button>
+                          </>
+                        )}
+                        {g.judgementIds.length > 0 && (
+                          <button onClick={() => doUndoGroup(g)} disabled={groupBusy}
+                            className="px-2 py-2 text-xs rounded-xl bg-white/5 hover:bg-white/10 text-white/50 hover:text-white/80 transition disabled:opacity-40"
+                            title="Отменить решение — ответ снова станет вашим"
                           >↶</button>
-                        </div>
-                      ) : (
-                        <div className="flex gap-2 shrink-0">
-                          <button onClick={() => doJudge(a.id, 'ACCEPTED')} disabled={busy === 'judge-' + a.id}
-                            className="w-11 h-11 rounded-xl bg-green-500/10 hover:bg-green-500/20 text-green-400 text-xl font-bold disabled:opacity-40">✓</button>
-                          <button onClick={() => doJudge(a.id, 'REJECTED')} disabled={busy === 'judge-' + a.id}
-                            className="w-11 h-11 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xl font-bold disabled:opacity-40">✗</button>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   );
                 })}
