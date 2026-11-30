@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { useSocket } from '@/hooks/useSocket';
 import { detectLocale, getTranslation, Locale } from '@/lib/i18n';
 import { myVerdictFrom } from '@/lib/reveal';
+import { answerSubmitMessage } from '@/lib/submit-error';
 
 const G_STR: Record<Locale, {
   alreadyStarted: string;
@@ -397,7 +398,10 @@ export default function GamePage() {
       await api.submitAnswer(tournamentId, qid, text);
     } catch (e: any) {
       setSubmitted(false);
-      setSubmitError(e?.message || gs.submitFailed);
+      // The server's own sentence when there is one — it is already in the
+      // player's language — and ours when the request never left, because
+      // "Failed to fetch" is not something anybody can act on.
+      setSubmitError(answerSubmitMessage(e, gs.submitFailed));
     } finally {
       setSending(false);
     }

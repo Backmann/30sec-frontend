@@ -168,7 +168,14 @@ test.describe('a match in real browsers', () => {
       await third.getByPlaceholder('Ваш ответ').fill(WRONG);
       await third.getByRole('button', { name: 'Ответить' }).click();
 
-      await expect(third.getByRole('alert')).toContainText('не отправлен', { timeout: 15_000 });
+      // Scoped to the text rather than the role: Next keeps its own
+      // always-empty live region on the page, and a bare role lookup finds
+      // both.
+      await expect(third.getByText('не отправлен', { exact: false })).toBeVisible({
+        timeout: 15_000,
+      });
+      // And not the browser's English, which is what it said at first.
+      expect(await third.content()).not.toContain('Failed to fetch');
       await dump(third, 'игрок, чей ответ не дошёл');
 
       // And the answer is still theirs to send: the box holds it and the
