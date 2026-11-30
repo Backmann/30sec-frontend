@@ -273,6 +273,15 @@ class ApiClient {
   async rejectParticipant(pid: string) {
     return this.request<any>(`/tournaments/participants/${pid}/reject`, { method: 'POST' });
   }
+  /**
+   * One description of a live match, for whoever is asking — host, player,
+   * spectator or the stream overlay. The same object the server pushes as
+   * `live_view`, so a screen fed by either is fed by both.
+   */
+  async getLiveView(tournamentId: string) {
+    return this.request<any>(`/tournaments/${tournamentId}/view`);
+  }
+
   async getAdminLiveState(id: string) {
     return this.request<any>(`/tournaments/${id}/live-state`);
   }
