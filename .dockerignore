@@ -8,3 +8,12 @@ node_modules
 *.bak-*
 *.backup-*
 *.tar.gz
+
+# The browser test checks the API out into ./api so it can play a match
+# against it (.github/workflows/web-e2e.yml). The build context is this
+# directory, so without these the whole API source lands in the image — and
+# `next build` type-checks it, which fails on the first @nestjs import.
+api
+match
+test-results
+playwright-report

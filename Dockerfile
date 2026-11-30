@@ -18,7 +18,12 @@ COPY . .
 # makes a decision rather than draws something.
 RUN npx vitest run
 
-ENV NEXT_PUBLIC_API_URL=https://30sec.org/api
+# Baked in at build time, which is what NEXT_PUBLIC_ means: the browser gets
+# this value, so it cannot be changed by the running container. Production is
+# the default; the browser tests (.github/workflows/web-e2e.yml) override it
+# with --build-arg to point the same build at a throwaway API.
+ARG NEXT_PUBLIC_API_URL=https://30sec.org/api
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 RUN npm run build
 
 FROM node:24.22.3-alpine3.23 AS production

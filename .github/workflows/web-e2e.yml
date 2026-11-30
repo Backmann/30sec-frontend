@@ -1,0 +1,142 @@
+name: Live match in browsers
+
+# A whole question played in real browsers, against the real API.
+#
+# Everything else that runs on a pull request here tests modules that make a
+# decision, and none of it opens a page. That gap is not theoretical: on 30
+# November 2026 the panel a player waits for — "correct" or "not this time",
+# the right answer, the new score — turned out never to have appeared in a
+# live match at all, because it was drawn from a socket event the server
+# sends to the host's room alone. Nothing caught it, because nothing had ever
+# looked at a player's screen during a question.
+#
+# What runs here is the production image of this app, not `next dev`: the
+# difference between them is exactly where silent breakage lives — server
+# components, bundling, and the API URL baked in at build time.
+#
+# The API comes from its own repository at main, with a throwaway Postgres and
+# Redis, and the clock shortened so a question takes seconds. One match is
+# seeded through the API's own Prisma client, so the test cannot drift from
+# the schema.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Throwaway, and never used anywhere else. The seed signs the tokens it
+      # hands the browsers with this, so the API must be given the same one.
+      JWT_ACCESS_SECRET: ci-access-secret-for-the-browser-test-only
+      JWT_REFRESH_SECRET: ci-refresh-secret-for-the-browser-test-only
+      DB_URL: postgresql://test:test@127.0.0.1:55432/sec30_test?schema=public
+      REDIS_URL: redis://127.0.0.1:56379
+      E2E_API_URL: http://127.0.0.1:3000/api
+      E2E_WEB_URL: http://127.0.0.1:3001
+      E2E_MATCH_FILE: match/match.json
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The API this is played against
+        uses: actions/checkout@v4
+        with:
+          repository: Backmann/30sec
+          path: api
+
+      - name: A database and a Redis that disappear afterwards
+        run: |
+          docker run -d --name e2e-pg -p 127.0.0.1:55432:5432 \
+            -e POSTGRES_DB=sec30_test -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test \
+            --tmpfs /var/lib/postgresql/data postgres:16-alpine
+          docker run -d --name e2e-redis -p 127.0.0.1:56379:6379 \
+            redis:7-alpine redis-server --save '' --appendonly no
+          for i in $(seq 1 40); do
+            docker exec e2e-pg pg_isready -U test -d sec30_test >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker exec e2e-pg pg_isready -U test -d sec30_test
+
+      - name: Build the API
+        run: docker build --target builder -t e2e-api ./api
+
+      - name: Push the schema and seed one match
+        run: |
+          mkdir -p match
+          # Mounted inside /app, not beside it: the seeder imports the API's
+          # own Prisma client, and Node resolves that by walking up from the
+          # script's own directory. From /seed it would look in /node_modules
+          # and find nothing.
+          docker run --rm --network host \
+            -v "$PWD/e2e:/app/e2e-seed:ro" -v "$PWD/match:/out" \
+            -e DATABASE_URL="$DB_URL" \
+            -e JWT_ACCESS_SECRET="$JWT_ACCESS_SECRET" \
+            -e CHECKPOINT_DISABLE=1 \
+            e2e-api sh -c "npx prisma db push --skip-generate --accept-data-loss >/dev/null && node /app/e2e-seed/seed.mjs /out/match.json"
+          test -s match/match.json
+
+      - name: Start the API
+        run: |
+          docker run -d --name e2e-api-server --network host \
+            -e NODE_ENV=production -e PORT=3000 \
+            -e DATABASE_URL="$DB_URL" -e REDIS_URL="$REDIS_URL" \
+            -e JWT_ACCESS_SECRET="$JWT_ACCESS_SECRET" \
+            -e JWT_REFRESH_SECRET="$JWT_REFRESH_SECRET" \
+            -e JWT_ACCESS_EXPIRES_IN=15m -e JWT_REFRESH_EXPIRES_IN=30d \
+            -e APP_URL="$E2E_WEB_URL" \
+            -e CHECKPOINT_DISABLE=1 \
+            -e READING_MS=1000 \
+            -e ANSWERING_MS=120000 \
+            -e RATE_LIMIT_TTL=1 -e RATE_LIMIT_LIMIT=1000000 \
+            e2e-api node dist/apps/api/src/main.js
+          for i in $(seq 1 60); do
+            curl -sf -o /dev/null "$E2E_API_URL/health" && break
+            sleep 1
+          done
+          curl -sf "$E2E_API_URL/health"
+
+      - name: Build this app against that API
+        run: docker build --build-arg NEXT_PUBLIC_API_URL="$E2E_API_URL" -t e2e-web .
+
+      - name: Start this app
+        run: |
+          docker run -d --name e2e-web-server --network host e2e-web
+          for i in $(seq 1 60); do
+            curl -sf -o /dev/null "$E2E_WEB_URL/" && break
+            sleep 1
+          done
+          curl -sf -o /dev/null "$E2E_WEB_URL/"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Playwright and its browser
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+
+      - name: Play the match
+        run: npx playwright test
+
+      - name: What the screens were doing when it failed
+        if: failure()
+        run: |
+          echo "───── API ─────"
+          docker logs e2e-api-server --tail 200 || true
+          echo "───── web ─────"
+          docker logs e2e-web-server --tail 100 || true
+
+      - name: Traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-evidence
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
+          if-no-files-found: ignore

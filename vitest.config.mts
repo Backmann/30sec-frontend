@@ -19,6 +19,9 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'jsdom',
+    // Only src/: the browser tests live in e2e/ and are run by Playwright
+    // against a real API, which is a different kind of test with a different
+    // cost — see playwright.config.ts.
     include: ['src/**/*.spec.ts'],
     // A test here that needs more than a second is doing something it should
     // not: there is no network and no database on this side.
