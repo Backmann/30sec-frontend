@@ -63,7 +63,13 @@ async function makeUser(nickname, role) {
 
 async function main() {
   const admin = await makeUser('ведущий', 'ADMIN');
-  const players = [await makeUser('Первый', 'USER'), await makeUser('Второй', 'USER')];
+  // Three: two play the question through, and the third is there for the
+  // case where their answer does not reach the server at all.
+  const players = [
+    await makeUser('Первый', 'USER'),
+    await makeUser('Второй', 'USER'),
+    await makeUser('Третий', 'USER'),
+  ];
 
   const tournament = await prisma.tournament.create({
     data: {

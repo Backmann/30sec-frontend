@@ -102,8 +102,13 @@ test.describe('a match in real browsers', () => {
   let playerOne: Page;
   let playerTwo: Page;
   let spectator: Page;
+  /** The stream overlay: what the room sees on the wall. */
+  let overlay: Page;
 
-  test.beforeAll(async ({ browser }) => {
+  let browser: Browser;
+
+  test.beforeAll(async ({ browser: b }) => {
+    browser = b;
     // Started through the API: this is the setup, not the thing being tested,
     // and the start button has a confirm dialog of its own.
     await callApi(`/tournaments/${MATCH.tournamentId}/start`, MATCH.admin.token);
@@ -112,10 +117,15 @@ test.describe('a match in real browsers', () => {
     playerOne = await asUser(browser, MATCH.players[0].token, `/game/${MATCH.tournamentId}`);
     playerTwo = await asUser(browser, MATCH.players[1].token, `/game/${MATCH.tournamentId}`);
     spectator = await asUser(browser, null, `/watch/${MATCH.tournamentId}`);
+    // No account and no QR code: the fourth screen of a tournament, and the
+    // one nothing has ever tested. Two of its six socket subscriptions can
+    // never fire — it is kept alive by polling — so if the question stops
+    // reaching it, nothing else in the room would show it.
+    overlay = await asUser(browser, null, `/live/${MATCH.tournamentId}?qr=0`);
   });
 
   test.afterAll(async () => {
-    for (const page of [host, playerOne, playerTwo, spectator]) {
+    for (const page of [host, playerOne, playerTwo, spectator, overlay]) {
       await page?.context().close().catch(() => {});
     }
   });
@@ -133,11 +143,56 @@ test.describe('a match in real browsers', () => {
     await dump(host, 'ведущий');
     await dump(playerOne, 'игрок 1');
     await dump(spectator, 'зритель');
+    await dump(overlay, 'накладка для стрима');
 
     // The question reaches both players' screens, and the spectator's.
     await expect(playerOne.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
     await expect(playerTwo.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
     await expect(spectator.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
+    await expect(overlay.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('never tells a player their answer was taken when it was not', async () => {
+    // The worst shape a failure can take here, and it was the normal one: the
+    // screen marked the answer as sent before the request and swallowed any
+    // failure into the console. A dropped connection, a sleeping phone, a
+    // rate limit — the player read "✓ Твой ответ принят" and was then ruled
+    // against for saying nothing.
+    //
+    // Driven with the request actually failing, because that is the only way
+    // to know what the screen says when it does.
+    const third = await asUser(browser, MATCH.players[2].token, `/game/${MATCH.tournamentId}`);
+    try {
+      await third.route('**/answers/submit', (route) => route.abort('failed'));
+      await expect(third.getByPlaceholder('Ваш ответ')).toBeVisible({ timeout: 20_000 });
+      await third.getByPlaceholder('Ваш ответ').fill(WRONG);
+      await third.getByRole('button', { name: 'Ответить' }).click();
+
+      // Scoped to the text rather than the role: Next keeps its own
+      // always-empty live region on the page, and a bare role lookup finds
+      // both.
+      await expect(third.getByText('не отправлен', { exact: false })).toBeVisible({
+        timeout: 15_000,
+      });
+      // And not the browser's English, which is what it said at first.
+      expect(await third.content()).not.toContain('Failed to fetch');
+      await dump(third, 'игрок, чей ответ не дошёл');
+
+      // And the answer is still theirs to send: the box holds it and the
+      // button works again.
+      await expect(third.getByPlaceholder('Ваш ответ')).toHaveValue(WRONG);
+      await expect(third.getByText('Твой ответ принят', { exact: false })).toHaveCount(0);
+
+      // And sending it again works, which is the half of the promise that
+      // matters: the question is not lost, only delayed.
+      await third.unroute('**/answers/submit');
+      await third.getByRole('button', { name: 'Ответить' }).click();
+      await expect(third.getByText('Твой ответ принят', { exact: false })).toBeVisible({
+        timeout: 15_000,
+      });
+    } finally {
+      await third.context().close();
+    }
   });
 
   test('no screen shows the answer while the question is open', async () => {
@@ -147,6 +202,7 @@ test.describe('a match in real browsers', () => {
     expect(await playerOne.content()).not.toContain(CORRECT);
     expect(await playerTwo.content()).not.toContain(CORRECT);
     expect(await spectator.content()).not.toContain(CORRECT);
+    expect(await overlay.content()).not.toContain(CORRECT);
   });
 
   test('a player answers, and is told their answer was taken', async () => {
@@ -204,6 +260,25 @@ test.describe('a match in real browsers', () => {
     });
   });
 
+  test('a player who reloads mid-question comes back into the match', async () => {
+    // The path a player takes when their phone sleeps, their connection drops
+    // or they arrive late — and the one that was broken until today: the page
+    // loaded the tournament once, before the account was known, so it offered
+    // "Участвовать" to somebody already playing and never showed the question.
+    //
+    // Done after the reveal on purpose: the question is still the live one, so
+    // what comes back has to be the real state of it rather than a blank slate.
+    await playerTwo.reload();
+
+    await expect(playerTwo.getByText('Вопрос номер 1')).toBeVisible({ timeout: 20_000 });
+    await dump(playerTwo, 'игрок 2 после перезагрузки');
+
+    // Their own answer is theirs again, and they are not invited to join a
+    // match they are already in.
+    await expect(playerTwo.getByText(WRONG, { exact: false })).toBeVisible();
+    await expect(playerTwo.getByRole('button', { name: 'Участвовать' })).toHaveCount(0);
+  });
+
   test('the host\'s screen agrees that the question is settled', async () => {
     // The other side of the same moment: the host is told there is nothing
     // left to decide, which is what the two screens must agree about.
@@ -212,5 +287,23 @@ test.describe('a match in real browsers', () => {
     const hostText = await host.locator('body').innerText();
     expect(hostText).toContain('Первый');
     expect(hostText).toContain('Второй');
+  });
+
+  test('the host finishes the tournament, and every screen is told', async () => {
+    // The end of a tournament day. Nothing has tested it: the host's button
+    // asks for confirmation, the players get an overlay instead of being left
+    // frozen on the last question, and the room's screen says it is over.
+    host.once('dialog', (dialog) => dialog.accept());
+    await host.getByRole('button', { name: 'Завершить', exact: false }).first().click();
+
+    await expect(playerOne.getByText('Турнир завершён', { exact: false })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(playerTwo.getByText('Турнир завершён', { exact: false })).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await dump(overlay, 'накладка после завершения');
+    await dump(host, 'ведущий после завершения');
   });
 });
