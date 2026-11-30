@@ -150,6 +150,16 @@ test.describe('a match in real browsers', () => {
     await expect(playerTwo.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
     await expect(spectator.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
     await expect(overlay.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
+
+    // The audience's screen in the audience's language. Three labels on it
+    // were English on an otherwise Russian page — "Spectator", "players",
+    // "questions" — while the translations for them already existed in the
+    // same file and went unused. Caught by reading this test's own dump of
+    // the screen.
+    const spectatorText = await spectator.locator('body').innerText();
+    expect(spectatorText).not.toContain('Spectator');
+    expect(spectatorText).not.toMatch(/\d+ players/);
+    expect(spectatorText).not.toMatch(/\d+ questions/);
   });
 
   test('never tells a player their answer was taken when it was not', async () => {
