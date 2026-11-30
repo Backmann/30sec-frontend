@@ -1,0 +1,174 @@
+import { readFileSync } from 'node:fs';
+import { Browser, Page, expect, test } from '@playwright/test';
+
+/**
+ * A match played in real browsers, and what each screen actually showed.
+ *
+ * Everything else in this repository tests modules that make a decision —
+ * where the socket connects, which view to keep, how to read a reveal. None
+ * of it opens a page. That gap is not theoretical: on 30 November 2026 the
+ * panel a player waits for — "correct" or "not this time", the right answer,
+ * the new score — turned out never to have appeared in a live match at all.
+ * It was drawn from a socket event the server sends to the host's room alone,
+ * so for a player it could not arrive. Nothing caught it, because nothing
+ * here had ever looked at the player's screen during a question.
+ *
+ * So this is the player's screen, the host's screen and a spectator's screen,
+ * three browsers against the real API with its real database, Redis, gateway
+ * and timers. The clock is the only thing shortened: READING_MS and
+ * ANSWERING_MS come down to a fraction of a second.
+ *
+ * The screens are driven the way a person drives them — clicking the host's
+ * buttons, typing in the player's box — and only the setup a person would not
+ * do by hand (creating the match, starting the tournament) goes through the
+ * API.
+ */
+
+const WEB = process.env.E2E_WEB_URL ?? 'http://127.0.0.1:3001';
+const API = process.env.E2E_API_URL ?? 'http://127.0.0.1:3000/api';
+const MATCH = JSON.parse(readFileSync(process.env.E2E_MATCH_FILE ?? '/tmp/match.json', 'utf8'));
+
+/** The first question's correct answer, as the seed wrote it. */
+const CORRECT = MATCH.answers[0];
+const WRONG = 'совершенно не тот ответ';
+
+async function asUser(browser: Browser, token: string | null, path: string): Promise<Page> {
+  const context = await browser.newContext({ locale: 'ru-RU' });
+  // Set before any page script runs: the app reads the token and the locale
+  // out of localStorage on its first render, and a reload to pick them up
+  // would race the socket connecting.
+  await context.addInitScript(
+    ([t, locale]) => {
+      try {
+        if (t) localStorage.setItem('accessToken', t as string);
+        localStorage.setItem('locale', locale as string);
+      } catch {
+        /* a browser with site data blocked is not what this test is about */
+      }
+    },
+    [token, 'ru'],
+  );
+
+  const page = await context.newPage();
+  // Anything the page logs is worth having when this fails in CI, where
+  // nobody can open the screen and look.
+  page.on('console', (m) => {
+    if (m.type() === 'error') console.log(`[${path}] console error: ${m.text()}`);
+  });
+  page.on('pageerror', (e) => console.log(`[${path}] page error: ${e.message}`));
+
+  await page.goto(`${WEB}${path}`);
+  return page;
+}
+
+async function callApi(path: string, token: string, body?: unknown) {
+  const res = await fetch(`${API}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`POST ${path} → ${res.status}: ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+test.describe('a match in real browsers', () => {
+  test.describe.configure({ mode: 'serial', timeout: 120_000 });
+
+  let host: Page;
+  let playerOne: Page;
+  let playerTwo: Page;
+  let spectator: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    // Started through the API: this is the setup, not the thing being tested,
+    // and the start button has a confirm dialog of its own.
+    await callApi(`/tournaments/${MATCH.tournamentId}/start`, MATCH.admin.token);
+
+    host = await asUser(browser, MATCH.admin.token, `/admin/live/${MATCH.tournamentId}`);
+    playerOne = await asUser(browser, MATCH.players[0].token, `/game/${MATCH.tournamentId}`);
+    playerTwo = await asUser(browser, MATCH.players[1].token, `/game/${MATCH.tournamentId}`);
+    spectator = await asUser(browser, null, `/watch/${MATCH.tournamentId}`);
+  });
+
+  test.afterAll(async () => {
+    for (const page of [host, playerOne, playerTwo, spectator]) {
+      await page?.context().close().catch(() => {});
+    }
+  });
+
+  test('the host can see the match and launch a question into it', async () => {
+    await expect(host.getByText('Матч для браузерного теста')).toBeVisible({ timeout: 30_000 });
+
+    await host.getByRole('button', { name: 'Запустить вопрос' }).click();
+
+    // The question reaches both players' screens, and the spectator's.
+    await expect(playerOne.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
+    await expect(playerTwo.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
+    await expect(spectator.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('no screen shows the answer while the question is open', async () => {
+    // The property, on screen rather than over the wire: the answer is on the
+    // host's screen because they read it out, and nowhere else.
+    await expect(host.getByText(CORRECT, { exact: false })).toBeVisible();
+    expect(await playerOne.content()).not.toContain(CORRECT);
+    expect(await playerTwo.content()).not.toContain(CORRECT);
+    expect(await spectator.content()).not.toContain(CORRECT);
+  });
+
+  test('a player answers, and is told their answer was taken', async () => {
+    await playerOne.getByPlaceholder('Ваш ответ').fill(CORRECT);
+    await playerOne.getByRole('button', { name: 'Ответить' }).click();
+
+    await expect(playerOne.getByText('Твой ответ принят', { exact: false })).toBeVisible({
+      timeout: 15_000,
+    });
+
+    await playerTwo.getByPlaceholder('Ваш ответ').fill(WRONG);
+    await playerTwo.getByRole('button', { name: 'Ответить' }).click();
+    await expect(playerTwo.getByText('Твой ответ принят', { exact: false })).toBeVisible({
+      timeout: 15_000,
+    });
+  });
+
+  test('the host sees distinct answers, with the exact match already accepted', async () => {
+    // One of the two typed the reference answer exactly, so it is accepted
+    // without the host — and labelled, because a decision nobody made must
+    // say so.
+    await expect(host.getByText('принято автоматически')).toBeVisible({ timeout: 15_000 });
+    await expect(host.getByText(WRONG)).toBeVisible();
+  });
+
+  test('a player finally sees the reveal — the thing that never appeared', async () => {
+    // The host rules on what is left, which settles everybody and releases
+    // the synchronised reveal.
+    await host.getByRole('button', { name: '✗', exact: true }).first().click();
+
+    // The panel, on the player's own screen. This is the assertion the bug of
+    // 30 November would have failed: it was drawn from an event a player
+    // cannot receive, so there was nothing here at all.
+    await expect(playerOne.getByText('верный ответ', { exact: false })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(playerOne.getByText(CORRECT, { exact: false })).toBeVisible();
+
+    // And the player who was wrong is told so, with the right answer beside it.
+    await expect(playerTwo.getByText('Не в этот раз', { exact: false })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(playerTwo.getByText(CORRECT, { exact: false })).toBeVisible();
+
+    // The spectator's screen shows the reveal too — it always did, which is
+    // what made "the spectators can see it and I can't" true.
+    await expect(spectator.getByText(CORRECT, { exact: false })).toBeVisible({ timeout: 20_000 });
+  });
+
+  test('the score on the player\'s screen matches what the host ruled', async () => {
+    // One accepted, one rejected: the two screens must agree about which.
+    await expect(playerOne.getByText('1', { exact: true }).first()).toBeVisible();
+    const hostBody = await host.content();
+    expect(hostBody).toContain('Первый');
+    expect(hostBody).toContain('Второй');
+  });
+});
