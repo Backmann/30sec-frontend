@@ -507,6 +507,12 @@ class ApiClient {
       method: 'POST', body: JSON.stringify({ answerId, decision, reasonCode }),
     });
   }
+  /** One decision for every player who gave the same answer. */
+  async judgeGroup(answerIds: string[], decision: 'ACCEPTED' | 'REJECTED', reasonCode?: string) {
+    return this.request<{ decided: any[]; skipped: string[]; failed: any[] }>('/judgements/group', {
+      method: 'POST', body: JSON.stringify({ answerIds, decision, reasonCode }),
+    });
+  }
   async undoJudgement(judgementId: string) {
     return this.request<any>(`/judgements/${judgementId}/undo`, { method: 'DELETE' });
   }
