@@ -61,6 +61,29 @@ async function asUser(browser: Browser, token: string | null, path: string): Pro
   return page;
 }
 
+/**
+ * What a screen is actually showing, into the log.
+ *
+ * When this fails in CI nobody can open the page and look, and the artifact
+ * with the screenshots is not always reachable either. The visible text of
+ * each screen at the moment of truth is the cheapest thing that answers
+ * "what did the player see", so it is printed every run rather than only on
+ * failure.
+ */
+async function dump(page: Page, label: string) {
+  const text = await page
+    .locator('body')
+    .innerText()
+    .catch(() => '(не удалось прочитать)');
+  console.log(`\n───── ${label} ─────\n${text.replace(/\n{2,}/g, '\n').slice(0, 900)}\n`);
+}
+
+/** What the server itself thinks is happening, to tell a bad screen from a bad match. */
+async function serverView(): Promise<any> {
+  const res = await fetch(`${API}/tournaments/${MATCH.tournamentId}/view`);
+  return res.ok ? res.json() : { error: `${res.status}` };
+}
+
 async function callApi(path: string, token: string, body?: unknown) {
   const res = await fetch(`${API}${path}`, {
     method: 'POST',
@@ -101,6 +124,15 @@ test.describe('a match in real browsers', () => {
     await expect(host.getByText('Матч для браузерного теста')).toBeVisible({ timeout: 30_000 });
 
     await host.getByRole('button', { name: 'Запустить вопрос' }).click();
+
+    // A moment for the question to travel, then what every screen holds and
+    // what the server says, printed before anything is asserted.
+    await host.waitForTimeout(2500);
+    const view = await serverView();
+    console.log(`\nсервер: фаза ${view.phase}, вопрос ${view.question?.questionId ?? 'нет'}, игроков ${view.players?.length ?? 0}`);
+    await dump(host, 'ведущий');
+    await dump(playerOne, 'игрок 1');
+    await dump(spectator, 'зритель');
 
     // The question reaches both players' screens, and the spectator's.
     await expect(playerOne.getByText('Вопрос номер 1')).toBeVisible({ timeout: 15_000 });
