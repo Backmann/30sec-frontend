@@ -97,8 +97,26 @@ export default function HealthTab() {
             <h3 className="text-sm font-semibold text-white">🔴 Redis</h3>
             {statusBadge(data.redis?.ok)}
           </div>
-          <div className="text-xs text-white/60">
-            {data.redis?.configured ? 'Настроен' : 'Не настроен'}
+          <div className="space-y-1.5 text-xs">
+            {/* Until 30.11.2026 this card said "Настроен" — that is, that an
+                address had been typed into .env, not that anything answered
+                at it. Redis holds the live state of a running match, so what
+                belongs here is the PING. */}
+            <Row label="PING" value={data.redis?.note ?? '—'} />
+            {data.redis?.error && <div className="text-red-400 text-[10px]">{data.redis.error}</div>}
+          </div>
+        </div>
+
+        {/* Бэкап */}
+        <div className="card">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-semibold text-white">🗃️ Бэкап</h3>
+            {statusBadge(data.backup?.ok)}
+          </div>
+          <div className="space-y-1.5 text-xs">
+            <div className="text-white/60">{data.backup?.note ?? '—'}</div>
+            {data.backup?.file && <Row label="Файл" value={data.backup.file} />}
+            {data.backup?.ageHours != null && <Row label="Возраст" value={`${data.backup.ageHours} ч`} />}
           </div>
         </div>
 
@@ -148,7 +166,7 @@ export default function HealthTab() {
       )}
 
       <div className="text-[10px] text-white/30 mt-4 text-center">
-        Бэкап: {data.backup?.note}
+        Состояние бэкапа читается из {data.backup?.source ?? 'файла на сервере'}
       </div>
     </div>
   );
