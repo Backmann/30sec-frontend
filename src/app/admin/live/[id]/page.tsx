@@ -29,6 +29,10 @@ export default function AdminLivePage() {
   const lastAnswersCountRef = useRef(0);
   const lastTimerRef = useRef(0);
   const lastPhaseRef = useRef<string>('');
+  /** What the current question has been taught to accept besides its reference answer. */
+  const [variants, setVariants] = useState<any[]>([]);
+  /** The latest state, for callbacks that must not be re-created on every poll. */
+  const stateRef = useRef<any>(null);
 
   // ═══ Sound effects ═══
   const playSound = (type: 'tick' | 'ding' | 'victory') => {
@@ -87,6 +91,13 @@ export default function AdminLivePage() {
 
   // Load user and initial state
   useEffect(() => { loadUser(); }, []);
+
+  // stateRef mirrors state so loadVariants can read the current question
+  // without being re-created by every one-second poll.
+  useEffect(() => { stateRef.current = state; }, [state]);
+
+  // The taught answers of whichever question is on screen now.
+  useEffect(() => { loadVariants(); }, [state?.currentQuestion?.questionId]);
   useEffect(() => {
     if (!user) return;
     if (user.role !== 'ADMIN' && user.role !== 'SUPERADMIN') { router.push('/dashboard'); return; }
@@ -133,6 +144,18 @@ export default function AdminLivePage() {
       prompt('Скопируйте ссылку:', url);
     }
   };
+  /**
+   * The variants of the current question, loaded when the question changes
+   * rather than on every poll: this list changes only when the host teaches
+   * the question something, and the live state is fetched once a second.
+   */
+  const loadVariants = async () => {
+    const questionId = stateRef.current?.currentQuestion?.questionId;
+    if (!questionId) { setVariants([]); return; }
+    try { setVariants(await api.listAnswerVariants(questionId)); }
+    catch { /* не мешаем матчу из-за списка вариантов */ }
+  };
+
   const fetchState = async () => {
     try {
       const data = await api.getAdminLiveState(tournamentId);
@@ -222,6 +245,14 @@ export default function AdminLivePage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [state]);
 
+  /** Take back something the question was taught. */
+  const doForgetVariant = async (id: string) => {
+    setBusy('variant-' + id);
+    try { await api.forgetAnswerVariant(id); await loadVariants(); }
+    catch (e: any) { alert(e.message || 'Ошибка'); }
+    finally { setBusy(null); }
+  };
+
   const doLaunchQuestion = async () => {
     setBusy('launch');
     try { await api.launchQuestion(tournamentId); await fetchState(); }
@@ -236,12 +267,35 @@ export default function AdminLivePage() {
     finally { setBusy(null); }
   };
 
-  /** One decision for everybody who gave the same answer. */
-  const doJudgeGroup = async (group: HostAnswerGroup, decision: 'ACCEPTED' | 'REJECTED') => {
+  /**
+   * One decision for everybody who gave the same answer.
+   *
+   * With `remember`, the question keeps this answer as also correct: the next
+   * player to give it — later in this question, or in any tournament after
+   * this one — is accepted without anybody. That is what turns judging from
+   * work done again every time into something the question bank keeps.
+   */
+  const doJudgeGroup = async (
+    group: HostAnswerGroup,
+    decision: 'ACCEPTED' | 'REJECTED',
+    remember = false,
+  ) => {
     if (group.pendingAnswerIds.length === 0) return;
     setBusy('group-' + group.key);
     try {
-      const result = await api.judgeGroup(group.pendingAnswerIds, decision);
+      const result = await api.judgeGroup(group.pendingAnswerIds, decision, {
+        remember,
+        language: selectedLang,
+      });
+      // Remembering can decline for reasons that are not failures — it is
+      // already the reference answer, or already known — and the host should
+      // hear which, because they pressed a button that promised something.
+      if (remember && result?.remembered && !result.remembered.created) {
+        alert(result.remembered.reason || 'Вариант не запомнен');
+      }
+      // The question changed what it accepts, and the list above the answers
+      // is the only place that shows it — the poll does not reload it.
+      if (remember) await loadVariants();
       // Partial failure is possible — the rulings are not one transaction —
       // and the host must not be left believing a group was settled when
       // part of it was not.
@@ -750,6 +804,21 @@ export default function AdminLivePage() {
                 <div className="border-t border-white/[0.06] pt-3 mt-3">
                   <div className="text-green-400/60 text-xs uppercase tracking-wider mb-1">Правильный ответ</div>
                   <div className="text-green-400 text-lg font-semibold">{loc.correctAnswer}</div>
+                  {/* What this question has already been taught. Shown here,
+                      where it was decided, because a variant added by mistake
+                      would otherwise keep accepting answers invisibly. */}
+                  {variants.length > 0 && (
+                    <div className="mt-2 flex items-center gap-2 flex-wrap">
+                      <span className="text-white/30 text-xs">тоже принимается:</span>
+                      {variants.map((v: any) => (
+                        <span key={v.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-green-500/10 text-green-300/80 text-xs">
+                          {v.text}
+                          <button onClick={() => doForgetVariant(v.id)} disabled={busy === 'variant-' + v.id}
+                            title="Забыть этот вариант" className="text-white/30 hover:text-white/70 disabled:opacity-40">×</button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -827,6 +896,14 @@ export default function AdminLivePage() {
                             <button onClick={() => doJudgeGroup(g, 'ACCEPTED')} disabled={groupBusy}
                               title={g.count > 1 ? `Засчитать всем (${g.pendingAnswerIds.length})` : 'Засчитать'}
                               className="w-11 h-11 rounded-xl bg-green-500/10 hover:bg-green-500/20 text-green-400 text-xl font-bold disabled:opacity-40">✓</button>
+                            {/* Засчитать и запомнить — только там, где есть что
+                                запоминать: ответ, совпавший с эталоном, вопрос
+                                уже знает. */}
+                            {!g.matchesReference && !g.isEmpty && (
+                              <button onClick={() => doJudgeGroup(g, 'ACCEPTED', true)} disabled={groupBusy}
+                                title="Засчитать и запомнить: вопрос будет считать этот ответ верным и впредь"
+                                className="h-11 px-2 rounded-xl bg-green-500/10 hover:bg-green-500/20 text-green-400 text-xs font-semibold disabled:opacity-40 leading-tight">✓+<br/>запомнить</button>
+                            )}
                             <button onClick={() => doJudgeGroup(g, 'REJECTED')} disabled={groupBusy}
                               title={g.count > 1 ? `Отказать всем (${g.pendingAnswerIds.length})` : 'Отказать'}
                               className="w-11 h-11 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xl font-bold disabled:opacity-40">✗</button>

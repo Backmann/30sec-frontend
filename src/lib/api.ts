@@ -507,11 +507,27 @@ class ApiClient {
       method: 'POST', body: JSON.stringify({ answerId, decision, reasonCode }),
     });
   }
-  /** One decision for every player who gave the same answer. */
-  async judgeGroup(answerIds: string[], decision: 'ACCEPTED' | 'REJECTED', reasonCode?: string) {
-    return this.request<{ decided: any[]; skipped: string[]; failed: any[] }>('/judgements/group', {
-      method: 'POST', body: JSON.stringify({ answerIds, decision, reasonCode }),
+  /**
+   * One decision for every player who gave the same answer.
+   *
+   * `remember` is "засчитать и запомнить": the question keeps this answer as
+   * also correct, and from then on it is accepted without a human — in this
+   * match and in every tournament after it.
+   */
+  async judgeGroup(
+    answerIds: string[],
+    decision: 'ACCEPTED' | 'REJECTED',
+    opts: { reasonCode?: string; remember?: boolean; language?: string } = {},
+  ) {
+    return this.request<{ decided: any[]; skipped: string[]; failed: any[]; remembered: { created: boolean; reason?: string } | null }>('/judgements/group', {
+      method: 'POST', body: JSON.stringify({ answerIds, decision, ...opts }),
     });
+  }
+  async listAnswerVariants(questionId: string) {
+    return this.request<any[]>(`/answer-variants/question/${questionId}`);
+  }
+  async forgetAnswerVariant(id: string) {
+    return this.request<any>(`/answer-variants/${id}`, { method: 'DELETE' });
   }
   async undoJudgement(judgementId: string) {
     return this.request<any>(`/judgements/${judgementId}/undo`, { method: 'DELETE' });
