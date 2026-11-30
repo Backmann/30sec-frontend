@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/store';
 import { api } from '@/lib/api';
 import { useSocket } from '@/hooks/useSocket';
 import { detectLocale, getTranslation, Locale } from '@/lib/i18n';
+import { myVerdictFrom } from '@/lib/reveal';
 
 const G_STR: Record<Locale, {
   alreadyStarted: string;
@@ -214,25 +215,41 @@ export default function GamePage() {
 
   useEffect(() => { if (ws.scores.size > 0) loadTournament(); }, [ws.scores]);
 
-  // Handle judgement
+  /**
+   * The verdict, from the synchronised reveal.
+   *
+   * This read `judgement_made` before, which the server sends to the host's
+   * room alone — deliberately, because it arrives the moment the host rules
+   * and would tell one player the answer while the others are still
+   * thinking. A player is never in that room, so for a player the verdict
+   * never arrived: the panel below with "correct" or "not this time", the
+   * right answer and the new score never appeared at all. Their score still
+   * moved, because that comes from the reveal, so the number changed with
+   * nothing beside it to explain why.
+   *
+   * The spectator screen has been reading the reveal correctly all along,
+   * which made this, literally, "the spectators can see it and I can't".
+   */
   useEffect(() => {
-    if (ws.lastJudgement && user && ws.lastJudgement.userId === user.id) {
-      setMyJudgement(ws.lastJudgement);
-      setParticipant((prev: any) => prev ? {
-        ...prev, currentScoreUser: ws.lastJudgement.scoreUser,
-        currentScoreSystem: ws.lastJudgement.scoreSystem,
-        matchStatus: ws.lastJudgement.matchStatus,
-      } : prev);
-      // Fetch full game state to get answer images (they are revealed after judgement)
-      api.getGameState(tournamentId).then((gs: any) => {
-        if (gs?.currentQuestion?.answerImages) {
-          // Inject into ws.question via a setter trick — but ws is readonly
-          // Workaround: we store answerImages separately
-          setAnswerImagesForReveal(gs.currentQuestion.answerImages);
-        }
-      }).catch(() => {});
-    }
-  }, [ws.lastJudgement, user, tournamentId]);
+    const mine = myVerdictFrom(ws.revealedJudgements, user?.id);
+    if (!mine) return;
+
+    setMyJudgement(mine);
+    setParticipant((prev: any) => prev ? {
+      ...prev,
+      currentScoreUser: mine.scoreUser ?? prev.currentScoreUser,
+      currentScoreSystem: mine.scoreSystem ?? prev.currentScoreSystem,
+      matchStatus: mine.matchStatus ?? prev.matchStatus,
+    } : prev);
+
+    // Pictures of the answer are part of the reveal for an illustrated
+    // question, and they are only served once there is a right to see them.
+    api.getGameState(tournamentId).then((gs: any) => {
+      if (gs?.currentQuestion?.answerImages?.length) {
+        setAnswerImagesForReveal(gs.currentQuestion.answerImages);
+      }
+    }).catch(() => {});
+  }, [ws.revealedJudgements, user?.id, tournamentId]);
 
   // Reset answer images on new question
   useEffect(() => {
