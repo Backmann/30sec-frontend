@@ -204,8 +204,26 @@ export default function GamePage() {
     }
   }, [ws.tournamentStarted]);
 
-  // Load tournament + restore game state on mount
-  useEffect(() => { loadTournament(); }, []);
+  /**
+   * Re-run when the account arrives, and not only on mount.
+   *
+   * This ran once with an empty dependency list, and `loadUser()` is
+   * asynchronous — so `user` was still null inside it, the branch that finds
+   * the viewer among the participants never ran, and `participant` stayed
+   * null for good: the only other writer patches an existing one and cannot
+   * create it. The screen then offered "Участвовать" to a player who was
+   * already approved, and no question ever appeared for them.
+   *
+   * Opening the page before the tournament starts hid it, because
+   * `tournament_started` re-ran this with the account in place — which is
+   * exactly the path anybody checking by hand would take. Opening or
+   * reloading during a live match is the path a player takes when their phone
+   * sleeps, their connection drops, or they simply arrive late.
+   *
+   * Found by the browser test (e2e/live-match.spec.ts) on its first full run,
+   * which opens the page with the match already running.
+   */
+  useEffect(() => { loadTournament(); }, [user?.id]);
   useEffect(() => {
     if (user && tournament && !stateLoaded) {
       restoreGameState();
