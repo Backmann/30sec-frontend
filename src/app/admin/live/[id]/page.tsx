@@ -8,6 +8,7 @@ import {
   HostAnswerGroup,
   firstPendingGroup,
   hostAnswerGroups,
+  keysMayJudge,
   remainingDecisions,
 } from '@/lib/answer-groups';
 import { useLiveView } from '@/hooks/useLiveView';
@@ -242,7 +243,7 @@ export default function AdminLivePage() {
       // 1 — accept the first group still waiting, 2 — reject it. Same two
       // keys as before, now settling everybody who gave that answer rather
       // than one player at a time.
-      if ((e.key === '1' || e.key === '2') && state.phase === 'judging') {
+      if ((e.key === '1' || e.key === '2') && keysMayJudge(state.phase)) {
         e.preventDefault();
         const next = firstPendingGroup(hostAnswerGroups(state));
         if (next) doJudgeGroup(next, e.key === '1' ? 'ACCEPTED' : 'REJECTED');
