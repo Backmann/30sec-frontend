@@ -17,3 +17,6 @@ yarn-error.log*
 playwright-report/
 test-results/
 /match/
+
+# Артефакт сборки TypeScript: меняется от любого запуска проверки типов.
+tsconfig.tsbuildinfo
