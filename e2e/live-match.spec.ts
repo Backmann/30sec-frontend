@@ -327,7 +327,14 @@ test.describe('a match in real browsers', () => {
   test('the host\'s screen agrees that the question is settled', async () => {
     // The other side of the same moment: the host is told there is nothing
     // left to decide, which is what the two screens must agree about.
-    await expect(host.getByText('Все ответы оценены')).toBeVisible({ timeout: 20_000 });
+    //
+    // .first(): the sentence is now on the screen twice, and that is the fix
+    // of 01.12.2026 showing. The judging panel appears the moment the
+    // question closes early; before, it waited for the clock to run out, so
+    // only the groups panel said it and a bare getByText matched one element
+    // by luck rather than by design.
+    await expect(host.getByText('Все ответы оценены').first()).toBeVisible({ timeout: 20_000 });
+    await expect(host.getByText('Все ответы оценены')).toHaveCount(2);
 
     const hostText = await host.locator('body').innerText();
     expect(hostText).toContain('Первый');
