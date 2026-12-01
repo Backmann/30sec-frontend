@@ -246,8 +246,13 @@ test.describe('a match in real browsers', () => {
     // JUDGE account, the real screen. Until 30.11.2026 this page redirected
     // anybody who was not an ADMIN straight back to the dashboard, so the
     // first assertion here is simply that the judge is still on the page.
-    await expect(judge.getByText('Матч для браузерного теста')).toBeVisible({ timeout: 30_000 });
+    // The address first: a judge who was turned away lands on /dashboard, and
+    // that is a different failure from a judge who is on the right page and
+    // sees nothing. Printed before the assertions so a red run says which.
+    console.log(`\n[судья] адрес: ${judge.url()}`);
     await dump(judge, 'судья');
+
+    await expect(judge.getByText('Матч для браузерного теста')).toBeVisible({ timeout: 30_000 });
 
     // The answers are the judge's whole job, and they are there.
     await expect(judge.getByText(WRONG)).toBeVisible({ timeout: 15_000 });
