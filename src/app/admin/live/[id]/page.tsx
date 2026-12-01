@@ -11,12 +11,26 @@ import {
   remainingDecisions,
 } from '@/lib/answer-groups';
 import { useLiveView } from '@/hooks/useLiveView';
+import {
+  mayOpenLiveScreen,
+  mayControlMatch,
+  backFromLiveScreen,
+} from '@/lib/match-roles';
 
 export default function AdminLivePage() {
   const params = useParams();
   const router = useRouter();
   const { user, loadUser } = useAuth();
   const tournamentId = params.id as string;
+
+  /**
+   * This screen does two jobs, and from 30.11.2026 two people may do them.
+   * The host moves the match; the judge rules on answers and nothing else.
+   * Everything that starts, launches, extends or finishes hangs off this
+   * flag, and the server refuses those calls from a judge regardless — the
+   * flag is about not offering a button that would refuse.
+   */
+  const canControl = mayControlMatch(user?.role);
 
   const [state, setState] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -98,7 +112,7 @@ export default function AdminLivePage() {
   useEffect(() => { loadVariants(); }, [state?.currentQuestion?.questionId]);
   useEffect(() => {
     if (!user) return;
-    if (user.role !== 'ADMIN' && user.role !== 'SUPERADMIN') { router.push('/dashboard'); return; }
+    if (!mayOpenLiveScreen(user.role)) { router.push('/dashboard'); return; }
     fetchState();
   }, [user, tournamentId]);
 
@@ -218,8 +232,9 @@ export default function AdminLivePage() {
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
 
-      // Space — launch next question
-      if (e.code === 'Space') {
+      // Space — launch next question. A judge holds no clock: hiding the
+      // button would mean nothing if the key still launched.
+      if (e.code === 'Space' && canControl) {
         e.preventDefault();
         const canLaunch = state.progress.remainingQuestions > 0 && (state.phase === 'idle' || (state.phase === 'judging' && state.currentAnswers.length > 0 && state.currentAnswers.every((a: any) => a.judged)));
         if (canLaunch && state.tournament.status === 'LIVE') doLaunchQuestion();
@@ -242,7 +257,9 @@ export default function AdminLivePage() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [state]);
+    // canControl among the deps: the user arrives after the first render, and
+    // a handler bound before that would keep the role it was born with.
+  }, [state, canControl]);
 
   /** Take back something the question was taught. */
   const doForgetVariant = async (id: string) => {
@@ -346,12 +363,15 @@ export default function AdminLivePage() {
   // Load post-match summary for FINISHED tournaments (must be before early returns)
   useEffect(() => {
     const isFinishedNow = state?.tournament?.status === 'FINISHED';
-    if (isFinishedNow) {
+    // The post-match dashboard is the host's: its endpoint is ADMIN-only, so
+    // for a judge this would be a 403 every thirty seconds, swallowed into
+    // the console and leaving the screen looking broken for no reason.
+    if (isFinishedNow && canControl) {
       loadPostSummary();
       const iv = setInterval(() => loadPostSummary(), 30000);
       return () => clearInterval(iv);
     }
-  }, [state?.tournament?.status, tournamentId]);
+  }, [state?.tournament?.status, tournamentId, canControl]);
 
   if (fetchError) {
     return (
@@ -408,7 +428,9 @@ export default function AdminLivePage() {
       {/* ═══ Header ═══ */}
       <header className="flex items-center justify-between mb-6 pb-4 border-b border-white/[0.06]">
         <div className="flex items-center gap-4">
-          <button onClick={() => router.push('/admin')} className="text-white/40 hover:text-white text-sm">← Админка</button>
+          <button onClick={() => router.push(backFromLiveScreen(user?.role))} className="text-white/40 hover:text-white text-sm">
+            {canControl ? '← Админка' : '← К турнирам'}
+          </button>
           <div>
             <h1 className="text-2xl font-bold text-white">{tournament.title}</h1>
             <div className="text-white/40 text-sm flex items-center gap-3 mt-1 flex-wrap">
@@ -433,8 +455,12 @@ export default function AdminLivePage() {
         </div>
         <div className="flex items-center gap-3">
           <div className="hidden lg:flex items-center gap-1 text-[10px] text-white/30 font-mono">
-            <kbd className="px-1.5 py-0.5 bg-white/5 rounded border border-white/10">Space</kbd>
-            <span>Запуск</span>
+            {canControl && (
+              <>
+                <kbd className="px-1.5 py-0.5 bg-white/5 rounded border border-white/10">Space</kbd>
+                <span>Запуск</span>
+              </>
+            )}
             <kbd className="ml-2 px-1.5 py-0.5 bg-white/5 rounded border border-white/10">1</kbd>
             <span>✓</span>
             <kbd className="ml-1 px-1.5 py-0.5 bg-white/5 rounded border border-white/10">2</kbd>
@@ -442,7 +468,7 @@ export default function AdminLivePage() {
             <kbd className="ml-2 px-1.5 py-0.5 bg-white/5 rounded border border-white/10">F</kbd>
             <span>Экран</span>
           </div>
-          {phase === 'reading' && (
+          {phase === 'reading' && canControl && (
             <button
               onClick={async () => { try { await api.extendReading(tournamentId); } catch {} }}
               title="Добавить 10 сек на чтение"
@@ -454,7 +480,11 @@ export default function AdminLivePage() {
           <button onClick={toggleSound} title={soundOn ? 'Звук включён' : 'Звук выключен'} className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 text-sm transition">
             {soundOn ? '🔊' : '🔇'}
           </button>
-          {tournament.status === 'SCHEDULED' || tournament.status === 'DRAFT' ? (
+          {!canControl ? (
+            <span className="h-9 px-3 rounded-xl bg-brand-500/10 text-brand-400 flex items-center text-xs font-semibold">
+              Судейство
+            </span>
+          ) : tournament.status === 'SCHEDULED' || tournament.status === 'DRAFT' ? (
             <button onClick={doStart} disabled={busy === 'start'} className="btn-primary text-sm">▶ Запустить турнир</button>
           ) : tournament.status === 'LIVE' ? (
             <button onClick={doFinish} disabled={busy === 'finish'} className="btn-ghost text-sm text-red-400 border-red-500/30 hover:bg-red-500/10">⏹ Завершить</button>
@@ -480,9 +510,13 @@ export default function AdminLivePage() {
             <div className="text-white/30 text-sm mt-3">
               {new Date(tournament.startAt).toLocaleString('ru-RU', { dateStyle: 'long', timeStyle: 'short' })}
             </div>
-            <button onClick={doStart} disabled={busy === 'start'} className="btn-primary text-lg px-10 mt-8">
-              ▶ Запустить сейчас
-            </button>
+            {canControl ? (
+              <button onClick={doStart} disabled={busy === 'start'} className="btn-primary text-lg px-10 mt-8">
+                ▶ Запустить сейчас
+              </button>
+            ) : (
+              <div className="text-white/40 text-sm mt-8">Турнир запускает ведущий. Судейство откроется с первым вопросом.</div>
+            )}
           </div>
           <div className="card">
             <div className="section-title mb-4 flex items-center justify-between">
@@ -742,7 +776,10 @@ export default function AdminLivePage() {
                 <div className="text-white/40 text-sm mt-2">
                   {allJudged ? 'Все ответы оценены' : `${currentAnswers.filter((a: any) => !a.judged).length} ждут решения`}
                 </div>
-                {allJudged && canLaunchNext && (
+                {allJudged && !canControl && (
+                  <div className="text-white/40 text-sm mt-6">Решения приняты. Следующий вопрос запускает ведущий.</div>
+                )}
+                {allJudged && canLaunchNext && canControl && (
                   <button
                     onClick={doLaunchQuestion}
                     disabled={busy === 'launch'}
@@ -753,7 +790,7 @@ export default function AdminLivePage() {
                     <span className="ml-2 text-xs opacity-70 font-normal hidden sm:inline">(или Space)</span>
                   </button>
                 )}
-                {allJudged && progress.remainingQuestions === 0 && (
+                {allJudged && progress.remainingQuestions === 0 && canControl && (
                   <button
                     onClick={doFinish}
                     disabled={busy === 'finish'}
@@ -775,7 +812,10 @@ export default function AdminLivePage() {
                     Осталось {progress.remainingQuestions} {progress.remainingQuestions === 1 ? 'вопрос' : progress.remainingQuestions < 5 ? 'вопроса' : 'вопросов'}
                   </div>
                 )}
-                {canLaunchNext && (
+                {!canControl && progress.remainingQuestions > 0 && (
+                  <div className="text-white/40 text-sm mt-6">Ждём ведущего.</div>
+                )}
+                {canLaunchNext && canControl && (
                   <button onClick={doLaunchQuestion} disabled={busy === 'launch'} className="btn-primary mt-6 text-lg px-8">
                     ▶ Запустить вопрос {progress.currentQuestionNumber + 1}
                   </button>

@@ -99,6 +99,8 @@ test.describe('a match in real browsers', () => {
   test.describe.configure({ mode: 'serial', timeout: 120_000 });
 
   let host: Page;
+  /** The second pair of hands: rules on answers, moves nothing. */
+  let judge: Page;
   let playerOne: Page;
   let playerTwo: Page;
   let spectator: Page;
@@ -114,6 +116,7 @@ test.describe('a match in real browsers', () => {
     await callApi(`/tournaments/${MATCH.tournamentId}/start`, MATCH.admin.token);
 
     host = await asUser(browser, MATCH.admin.token, `/admin/live/${MATCH.tournamentId}`);
+    judge = await asUser(browser, MATCH.judge.token, `/admin/live/${MATCH.tournamentId}`);
     playerOne = await asUser(browser, MATCH.players[0].token, `/game/${MATCH.tournamentId}`);
     playerTwo = await asUser(browser, MATCH.players[1].token, `/game/${MATCH.tournamentId}`);
     spectator = await asUser(browser, null, `/watch/${MATCH.tournamentId}`);
@@ -125,7 +128,7 @@ test.describe('a match in real browsers', () => {
   });
 
   test.afterAll(async () => {
-    for (const page of [host, playerOne, playerTwo, spectator, overlay]) {
+    for (const page of [host, judge, playerOne, playerTwo, spectator, overlay]) {
       await page?.context().close().catch(() => {});
     }
   });
@@ -238,6 +241,32 @@ test.describe('a match in real browsers', () => {
     await expect(host.getByText(WRONG)).toBeVisible();
   });
 
+  test('a judge sees the same answers and is offered nothing that moves the match', async () => {
+    // The split, from the only side that proves it: a real browser, a real
+    // JUDGE account, the real screen. Until 30.11.2026 this page redirected
+    // anybody who was not an ADMIN straight back to the dashboard, so the
+    // first assertion here is simply that the judge is still on the page.
+    // The address first: a judge who was turned away lands on /dashboard, and
+    // that is a different failure from a judge who is on the right page and
+    // sees nothing. Printed before the assertions so a red run says which.
+    console.log(`\n[судья] адрес: ${judge.url()}`);
+    await dump(judge, 'судья');
+
+    await expect(judge.getByText('Матч для браузерного теста')).toBeVisible({ timeout: 30_000 });
+
+    // The answers are the judge's whole job, and they are there.
+    await expect(judge.getByText(WRONG)).toBeVisible({ timeout: 15_000 });
+    await expect(judge.getByText('принято автоматически')).toBeVisible();
+
+    // And none of the host's controls. By role and name, not by searching the
+    // page text: the same words appear in the sentences that explain who does
+    // what, and a text search would pass on those while the button was still
+    // there.
+    for (const name of [/Запустить вопрос/, /Завершить/, /\+10с/, /Запустить турнир/]) {
+      await expect(judge.getByRole('button', { name })).toHaveCount(0);
+    }
+  });
+
   test('a player who reloads mid-question comes back into the match', async () => {
     // The path a player takes when their phone sleeps, their connection drops
     // or they arrive late — and the one that was broken until today: the page
@@ -261,9 +290,12 @@ test.describe('a match in real browsers', () => {
   });
 
   test('a player finally sees the reveal — the thing that never appeared', async () => {
-    // The host rules on what is left, which settles everybody and releases
-    // the synchronised reveal.
-    await host.getByRole('button', { name: '✗', exact: true }).first().click();
+    // The JUDGE rules on what is left, which settles everybody and releases
+    // the synchronised reveal. Deliberately the judge and not the host: this
+    // is the end-to-end proof that the second pair of hands is real — the
+    // ruling travels from a JUDGE account through the API to every player's
+    // screen, and if the split were cosmetic, nothing below would happen.
+    await judge.getByRole('button', { name: '✗', exact: true }).first().click();
 
     // The panel, on the player's own screen. This is the assertion the bug of
     // 30 November would have failed: it was drawn from an event a player
