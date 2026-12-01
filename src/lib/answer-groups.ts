@@ -95,3 +95,26 @@ export function firstPendingGroup(groups: HostAnswerGroup[]): HostAnswerGroup | 
 export function remainingDecisions(groups: HostAnswerGroup[]): number {
   return groups.filter((g) => !g.isEmpty && g.pendingAnswerIds.length > 0).length;
 }
+
+/**
+ * When the judging shortcuts act.
+ *
+ * They used to wait for the judging phase — that is, for the clock to run
+ * out — while the ✓ and ✗ buttons beside each group had always worked from
+ * the first answer, and the server never checked the phase at all. So the
+ * fastest way to judge was switched off exactly in the window where it saves
+ * the most: the host could settle answers as they arrived, but only with the
+ * mouse, and otherwise stood through a pause after every one of 23 questions.
+ *
+ * Nothing is lost by settling early. A ruling is buffered until the reveal,
+ * so no player sees anything sooner; and when every active player has been
+ * judged the question closes itself, which is how the pause disappears
+ * rather than moves.
+ *
+ * Reading is deliberately not here: there is nothing to judge before anybody
+ * has answered, and a stray keypress while the question is being read aloud
+ * should do nothing at all.
+ */
+export function keysMayJudge(phase: string | null | undefined): boolean {
+  return phase === 'answering' || phase === 'judging';
+}

@@ -327,11 +327,84 @@ test.describe('a match in real browsers', () => {
   test('the host\'s screen agrees that the question is settled', async () => {
     // The other side of the same moment: the host is told there is nothing
     // left to decide, which is what the two screens must agree about.
-    await expect(host.getByText('Все ответы оценены')).toBeVisible({ timeout: 20_000 });
+    //
+    // .first(): the sentence is now on the screen twice, and that is the fix
+    // of 01.12.2026 showing. The judging panel appears the moment the
+    // question closes early; before, it waited for the clock to run out, so
+    // only the groups panel said it and a bare getByText matched one element
+    // by luck rather than by design.
+    await expect(host.getByText('Все ответы оценены').first()).toBeVisible({ timeout: 20_000 });
+    await expect(host.getByText('Все ответы оценены')).toHaveCount(2);
 
     const hostText = await host.locator('body').innerText();
     expect(hostText).toContain('Первый');
     expect(hostText).toContain('Второй');
+  });
+
+  test('the host judges with the keyboard while the clock is still running', async () => {
+    // Until 01.12.2026 the 1 and 2 keys waited for the judging phase — that
+    // is, for the clock to run out — although the ✓ and ✗ buttons beside each
+    // group had always worked from the first answer and the server never
+    // checked the phase at all. The fastest way to judge was switched off in
+    // exactly the window where it saves the most, and the host stood through
+    // a pause after each of twenty-three questions.
+    const t0 = Date.now();
+    const step = (what: string) => console.log(`[клавиши] ${what}: +${Date.now() - t0} мс`);
+
+    await host.getByRole('button', { name: 'Следующий вопрос', exact: false }).first().click();
+    step('вопрос 2 запущен');
+
+    // Reading is one second in this run; the answer box appearing is the
+    // signal that it is over and the clock is running.
+    await expect(playerOne.getByPlaceholder('Ваш ответ')).toBeVisible({ timeout: 20_000 });
+    step('фаза ответов началась');
+
+    // Two different answers, neither of them the reference one, so both need
+    // a person and neither is taken automatically.
+    await playerOne.getByPlaceholder('Ваш ответ').fill('АЛЬФА');
+    await playerOne.getByRole('button', { name: 'Ответить' }).click();
+    await playerTwo.getByPlaceholder('Ваш ответ').fill('БЕТА');
+    await playerTwo.getByRole('button', { name: 'Ответить' }).click();
+
+    await expect(host.getByText('АЛЬФА')).toBeVisible({ timeout: 20_000 });
+    await expect(host.getByText('БЕТА')).toBeVisible();
+    step('оба ответа видны ведущему');
+
+    // The question is open, not being judged: this run gives the answering
+    // phase 120 seconds, and the judging screen has not appeared.
+    await expect(host.getByText('Судейство')).toHaveCount(0);
+
+    // Focus on nothing in particular: the handler ignores keys typed into a
+    // field, and the launch click left the focus on a button that is gone.
+    await host.locator('h1').first().click();
+
+    const waiting = host.getByRole('button', { name: '✓', exact: true });
+    await expect(waiting).toHaveCount(2);
+
+    await host.keyboard.press('1');
+    // Waited for rather than pressed twice in a row: the key acts on the
+    // first group still waiting, and pressing again before the screen has
+    // caught up would land on the group just settled.
+    await expect(waiting).toHaveCount(1, { timeout: 20_000 });
+    step('первая группа решена клавишей 1');
+
+    await host.keyboard.press('2');
+    await expect(waiting).toHaveCount(0, { timeout: 20_000 });
+    step('вторая группа решена клавишей 2');
+
+    // Both settled from the keyboard, and the question is still open.
+    await expect(host.getByText('Судейство')).toHaveCount(0);
+    await dump(host, 'ведущий после клавиш');
+    step('дамп снят');
+
+    // And no player has been shown anything. The third player never answered
+    // this question, so it cannot close early, and a ruling stays buffered
+    // until it does — judging early does not leak the answer.
+    // Локаторами, а не content(): у них ограниченный таймаут и сообщение,
+    // которое называет, что именно нашлось.
+    await expect(playerOne.getByText(MATCH.answers[1], { exact: false })).toHaveCount(0);
+    await expect(playerTwo.getByText(MATCH.answers[1], { exact: false })).toHaveCount(0);
+    step('ни один игрок ответа не видит');
   });
 
   test('the host finishes the tournament, and every screen is told', async () => {

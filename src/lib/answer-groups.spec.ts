@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { HostAnswerGroup, firstPendingGroup, hostAnswerGroups, remainingDecisions } from './answer-groups';
+import {
+  HostAnswerGroup,
+  firstPendingGroup,
+  hostAnswerGroups,
+  keysMayJudge,
+  remainingDecisions,
+} from './answer-groups';
 
 const serverGroup = (over: Partial<HostAnswerGroup> = {}): HostAnswerGroup => ({ ...base(), ...over });
 function base(): HostAnswerGroup {
@@ -103,5 +109,25 @@ describe('remainingDecisions', () => {
       serverGroup({ key: '', isEmpty: true, count: 3, pendingAnswerIds: ['8', '9', '10'] }),
     ];
     expect(remainingDecisions(groups)).toBe(2);
+  });
+});
+
+describe('when the judging shortcuts act', () => {
+  it('acts while answers are arriving and while judging', () => {
+    // The change: the keys no longer wait for the clock. The buttons never
+    // did, and the server never checked the phase.
+    expect(keysMayJudge('answering')).toBe(true);
+    expect(keysMayJudge('judging')).toBe(true);
+  });
+
+  it('does nothing while the question is being read aloud', () => {
+    // Nobody has answered yet, so there is nothing a keypress could mean.
+    expect(keysMayJudge('reading')).toBe(false);
+  });
+
+  it('does nothing between questions or on anything unrecognised', () => {
+    for (const phase of ['idle', 'locked', '', null, undefined, 'ANSWERING']) {
+      expect(keysMayJudge(phase as any)).toBe(false);
+    }
   });
 });
