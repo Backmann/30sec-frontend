@@ -341,11 +341,16 @@ test.describe('a match in real browsers', () => {
     // checked the phase at all. The fastest way to judge was switched off in
     // exactly the window where it saves the most, and the host stood through
     // a pause after each of twenty-three questions.
+    const t0 = Date.now();
+    const step = (what: string) => console.log(`[клавиши] ${what}: +${Date.now() - t0} мс`);
+
     await host.getByRole('button', { name: 'Следующий вопрос', exact: false }).first().click();
+    step('вопрос 2 запущен');
 
     // Reading is one second in this run; the answer box appearing is the
     // signal that it is over and the clock is running.
     await expect(playerOne.getByPlaceholder('Ваш ответ')).toBeVisible({ timeout: 20_000 });
+    step('фаза ответов началась');
 
     // Two different answers, neither of them the reference one, so both need
     // a person and neither is taken automatically.
@@ -356,6 +361,7 @@ test.describe('a match in real browsers', () => {
 
     await expect(host.getByText('АЛЬФА')).toBeVisible({ timeout: 20_000 });
     await expect(host.getByText('БЕТА')).toBeVisible();
+    step('оба ответа видны ведущему');
 
     // The question is open, not being judged: this run gives the answering
     // phase 120 seconds, and the judging screen has not appeared.
@@ -373,19 +379,25 @@ test.describe('a match in real browsers', () => {
     // first group still waiting, and pressing again before the screen has
     // caught up would land on the group just settled.
     await expect(waiting).toHaveCount(1, { timeout: 20_000 });
+    step('первая группа решена клавишей 1');
 
     await host.keyboard.press('2');
     await expect(waiting).toHaveCount(0, { timeout: 20_000 });
+    step('вторая группа решена клавишей 2');
 
     // Both settled from the keyboard, and the question is still open.
     await expect(host.getByText('Судейство')).toHaveCount(0);
     await dump(host, 'ведущий после клавиш');
+    step('дамп снят');
 
     // And no player has been shown anything. The third player never answered
     // this question, so it cannot close early, and a ruling stays buffered
     // until it does — judging early does not leak the answer.
-    expect(await playerOne.content()).not.toContain(MATCH.answers[1]);
-    expect(await playerTwo.content()).not.toContain(MATCH.answers[1]);
+    // Локаторами, а не content(): у них ограниченный таймаут и сообщение,
+    // которое называет, что именно нашлось.
+    await expect(playerOne.getByText(MATCH.answers[1], { exact: false })).toHaveCount(0);
+    await expect(playerTwo.getByText(MATCH.answers[1], { exact: false })).toHaveCount(0);
+    step('ни один игрок ответа не видит');
   });
 
   test('the host finishes the tournament, and every screen is told', async () => {
