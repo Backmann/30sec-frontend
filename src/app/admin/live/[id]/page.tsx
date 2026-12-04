@@ -17,6 +17,7 @@ import {
   mayControlMatch,
   backFromLiveScreen,
 } from '@/lib/match-roles';
+import { pendingAnswerers, closeButtonLabel } from '@/lib/pending-answers';
 
 export default function AdminLivePage() {
   const params = useParams();
@@ -402,6 +403,12 @@ export default function AdminLivePage() {
   const allJudged = currentAnswers.length > 0 && currentAnswers.every((a: any) => a.judged);
   const hasUnjudged = currentAnswers.some((a: any) => !a.judged);
   const canLaunchNext = progress.remainingQuestions > 0 && (phase === 'idle' || (phase === 'judging' && allJudged));
+  // Кого отрежет закрытие вопроса. Считается здесь, потому что participants
+  // и currentAnswers уже пришли: ни нового поля, ни нового запроса, ни выката
+  // API ради счётчика не нужно. Кто именно «ещё может ответить» решает
+  // pending-answers.ts — и решает так же, как сервер, а не как кажется.
+  const pending = pendingAnswerers(participants, currentAnswers);
+  const closeLabel = closeButtonLabel(pending);
   const isDecisive = participants.some((p: any) => p.scoreUser === 11 && p.scoreSystem === 11);
   const hasWinner = participants.some((p: any) => p.matchStatus === 'WON');
   const winner = participants.find((p: any) => p.matchStatus === 'WON');
@@ -475,6 +482,40 @@ export default function AdminLivePage() {
               title="Добавить 10 сек на чтение"
               className="h-9 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 flex items-center gap-1 text-xs font-semibold transition"
             >⏱ +10с</button>
+          )}
+          {/* Зеркало «продлить чтение», и по смыслу тоже: там часы растягивают,
+              здесь обрывают. Только в фазе ответов — в чтении у ведущего есть
+              «+10с», а закрытие там означало бы вопрос, на который никто не
+              успел ответить; сервер такую попытку и отклонит.
+
+              Гасится canControl вместе с остальным управлением: это ход
+              матча, а не судейство. Судья половину судейства не теряет
+              никогда, но часы ведёт ведущий.
+
+              Число на кнопке — не украшение. Единственный настоящий вред этой
+              кнопки в том, что можно отрезать печатающего, и против него
+              помогает не предупреждение, а имена в подсказке. */}
+          {phase === 'answering' && canControl && (
+            <button
+              onClick={async () => {
+                try {
+                  const res = await api.closeQuestion(tournamentId);
+                  if (!res?.closed) {
+                    // Отказ бывает один: вопрос уже не в фазе ответов — часы
+                    // вышли сами или всё раскрылось досрочно, пока ведущий
+                    // вёл руку к кнопке. Молчать об этом нельзя: ведущий
+                    // решит, что не нажалось, и нажмёт ещё раз.
+                    setShareToast('Вопрос уже закрыт');
+                    setTimeout(() => setShareToast(null), 2000);
+                  }
+                } catch {
+                  setShareToast('Не удалось закрыть вопрос');
+                  setTimeout(() => setShareToast(null), 2000);
+                }
+              }}
+              title={closeLabel.hint}
+              className="h-9 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 flex items-center gap-1 text-xs font-semibold transition"
+            >{closeLabel.text}</button>
           )}
           <button onClick={() => copyUrl(`/live/${tournamentId}`, 'OBS-ссылка')} title="Ссылка для OBS / стрима (без спойлеров)" className="h-9 px-3 rounded-xl bg-brand-500/10 hover:bg-brand-500/20 text-brand-400 flex items-center gap-1 text-xs font-semibold transition">🎬 OBS</button>
           <button onClick={() => copyUrl(`/watch/${tournamentId}`, 'Ссылка для зрителей')} title="Ссылка для зрителей (реакции + личный счёт)" className="h-9 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-white/70 flex items-center gap-1 text-xs font-semibold transition">👁 Зрителям</button>
