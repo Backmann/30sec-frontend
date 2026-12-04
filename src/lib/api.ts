@@ -342,6 +342,14 @@ class ApiClient {
   async extendReading(tournamentId: string) {
     return this.request<any>(`/tournaments/${tournamentId}/extend-reading`, { method: 'POST' });
   }
+  /**
+   * Закрыть вопрос, не дожидаясь часов. Отвечает `{ closed }`: false означает,
+   * что вопрос был не в фазе ответов — единственный случай, до которого
+   * ведущий может дойти рукой, и его экран обязан уметь объяснить.
+   */
+  async closeQuestion(tournamentId: string) {
+    return this.request<{ closed: boolean }>(`/tournaments/${tournamentId}/close-question`, { method: 'POST' });
+  }
   async getAdminSummary(tournamentId: string) {
     return this.request<any>(`/tournaments/${tournamentId}/admin-summary`);
   }

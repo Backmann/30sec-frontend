@@ -407,6 +407,53 @@ test.describe('a match in real browsers', () => {
     step('ни один игрок ответа не видит');
   });
 
+  test('the host closes the question instead of waiting for the clock', async () => {
+    // Площадка оставлена предыдущим тестом ровно та, какая нужна, и другой
+    // такой не собрать: вопрос 2 открыт, оба ответа судимы, третий игрок
+    // молчит — и именно поэтому вопрос не может закрыться сам. На часах в
+    // этом прогоне 120 секунд.
+    //
+    // Так же и на боевом, только там 30: четвёртая репетиция 04.12.2026
+    // намерила 297 секунд такого ожидания из 777, то есть 38% матча.
+    const t0 = Date.now();
+    const step = (what: string) => console.log(`[закрытие] ${what}: +${Date.now() - t0} мс`);
+
+    // Сначала убеждаемся, что ждать правда нечем: раскрытия нет.
+    await expect(playerOne.getByText(MATCH.answers[1], { exact: false })).toHaveCount(0);
+    step('раскрытия нет, вопрос держит молчащий');
+
+    // Кнопку ищем по роли и имени, а не по тексту: те же слова встречаются в
+    // поясняющих фразах, и проверка по тексту прошла бы и без кнопки.
+    const close = host.getByRole('button', { name: 'Закрыть', exact: false }).first();
+    await expect(close).toBeVisible({ timeout: 20_000 });
+
+    // Число на кнопке — это и есть проверка счётчика о настоящий матч: не
+    // ответил ровно один из трёх. Если бы «ещё не ответившими» считались
+    // только PLAYING, а третий игрок был APPROVED, здесь стояло бы «Закрыть»
+    // без числа — и ведущий отрезал бы человека, не зная об этом.
+    await expect(close).toContainText('ещё 1');
+    step('кнопка на месте и называет одного');
+
+    await close.click();
+    step('нажата');
+
+    // То, за чем кнопка и нужна: раскрытие приходит вместо остатка окна.
+    await expect(playerOne.getByText(MATCH.answers[1], { exact: false })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(playerTwo.getByText(MATCH.answers[1], { exact: false })).toBeVisible({
+      timeout: 20_000,
+    });
+    step('раскрытие пришло всем');
+
+    // И кнопки больше нет: вопрос уже не в фазе ответов. Проверяется по роли
+    // и имени — отсутствие кнопки иначе не отличить от слова в тексте.
+    await expect(host.getByRole('button', { name: 'Закрыть', exact: false })).toHaveCount(0);
+    step('кнопка исчезла вместе с фазой');
+
+    await dump(host, 'ведущий после закрытия вопроса');
+  });
+
   test('the host finishes the tournament, and every screen is told', async () => {
     // The end of a tournament day. Nothing has tested it: the host's button
     // asks for confirmation, the players get an overlay instead of being left
